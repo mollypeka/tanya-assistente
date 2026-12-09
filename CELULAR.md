@@ -1,6 +1,8 @@
-# Tanya no celular Android
+# Tanya no celular Android (100% grátis)
 
-O cérebro e a voz continuam na nuvem; o celular só ouve e toca o som.
+- Cérebro: Gemini, do Google (plano grátis)
+- Voz: Francisca da Microsoft, ou a voz do próprio Android (grátis)
+- Ouvido: reconhecimento de voz do Android (grátis)
 
 ## 1. Apps (instale pelo F-Droid, não pela Play Store)
 - **Termux**
@@ -18,20 +20,19 @@ git clone https://github.com/mollypeka/tanya-assistente
 ```
 bash ~/tanya-assistente/instalar-celular.sh
 ```
-A instalação demora uns 10 a 20 minutos. Deixe a tela ligada.
 
-## 3. Chaves (troque o texto entre aspas)
-Cérebro (obrigatório):
-```
-echo 'export ANTHROPIC_API_KEY="sua-chave-anthropic"' >> ~/.bashrc
-```
-Voz expressiva da OpenAI (opcional):
-```
-echo 'export OPENAI_API_KEY="sua-chave-openai"' >> ~/.bashrc
-```
-```
-source ~/.bashrc
-```
+## 3. Chave grátis do Gemini
+1. No navegador do celular, entre em **aistudio.google.com** com sua conta Google.
+2. Toque em **Get API key** > **Create API key** e copie a chave.
+3. No Termux, **digite** `echo 'export GEMINI_API_KEY="`, **cole** a chave e **digite** `"' >> ~/.bashrc`. Depois aperte Enter.
+   A linha fica assim (com a sua chave):
+   ```
+   echo 'export GEMINI_API_KEY="AIza...sua chave..."' >> ~/.bashrc
+   ```
+4. Depois:
+   ```
+   source ~/.bashrc
+   ```
 
 ## 4. Usar
 - `tanya`: aperte Enter e fale.
@@ -43,8 +44,10 @@ source ~/.bashrc
 cd ~/tanya-assistente && git pull && cp assistente.py personalidade.txt ~/tanya/
 ```
 
-**Voz:** com a chave da OpenAI e o `mpv` instalados, ela usa a voz expressiva. Sem a chave, usa a
-Francisca. Se nenhuma das duas funcionar, usa a voz do Android. Nesse caso, escolha uma voz feminina
-em Configurações > **Saída de texto para fala**.
+## O que saber sobre o grátis
+- Tem limite de uso por dia. Se passar, ela avisa e volta a funcionar no dia seguinte.
+- No plano grátis, o Google pode usar as conversas para melhorar os produtos dele. Não conte senhas nem dados sensíveis para ela.
+- Ela não pesquisa na internet: não sabe notícias, clima nem preços de hoje.
 
-**Rodar com a tela apagada:** no Termux, rode `termux-wake-lock`.
+**Voz:** se a Francisca não instalar, ela usa a voz do Android. Para essa voz ser feminina, vá em
+Configurações > **Saída de texto para fala** e escolha uma voz feminina.

@@ -1,7 +1,8 @@
 """
 Assistente de voz feminina estilo "Jarvis".
 
-- Cérebro: Gemini (Google, grátis) se houver GEMINI_API_KEY; senão Claude (Anthropic, pago).
+- Cérebro: Gemini (Google, grátis) e/ou OpenRouter (modelos grátis); senão Claude (Anthropic, pago).
+  Se um falhar, ela tenta o próximo. A memória fica num cofre do Obsidian.
 - Ouvido: reconhecimento de voz do Google (na nuvem).
 - Voz: Microsoft Edge Neural TTS, voz feminina pt-BR (na nuvem, grátis).
 - Memória: aprende fatos sobre você e guarda em memoria.json.
@@ -408,6 +409,100 @@ def usa_gemini() -> bool:
     return bool(os.getenv("GEMINI_API_KEY", "").strip())
 
 
+# Outras IAs: OpenRouter (tem modelos grátis) ou qualquer serviço compatível com a OpenAI
+# (Groq, Ollama, API da OpenAI...). Configure IA_URL, IA_CHAVE e IA_MODELO para usar outro.
+COMPAT_URL = os.getenv("IA_URL", "https://openrouter.ai/api/v1").rstrip("/")
+
+
+def chave_compat() -> str:
+    return (os.getenv("OPENROUTER_API_KEY") or os.getenv("IA_CHAVE") or "").strip()
+
+
+def usa_compat() -> bool:
+    return bool(chave_compat())
+
+
+class FalhaCerebro(Exception):
+    """Um cérebro não respondeu; a mensagem é o que ela fala se nenhum outro funcionar."""
+
+
+_modelos_compat: list[str] = []
+
+
+def modelos_compat() -> list[str]:
+    """Escolhe os modelos. No OpenRouter, procura sozinha os que estão grátis hoje."""
+    global _modelos_compat
+    if _modelos_compat:
+        return _modelos_compat
+    escolhido = os.getenv("IA_MODELO") or os.getenv("OPENROUTER_MODELO")
+    if escolhido:
+        _modelos_compat = [m.strip() for m in escolhido.split(",") if m.strip()]
+        return _modelos_compat
+    if "openrouter.ai" in COMPAT_URL:
+        try:
+            import httpx
+
+            dados = httpx.get(f"{COMPAT_URL}/models", timeout=30).json().get("data", [])
+            gratis = [
+                m for m in dados
+                if str(m.get("id", "")).endswith(":free")
+                or (str(m.get("pricing", {}).get("prompt")) == "0"
+                    and str(m.get("pricing", {}).get("completion")) == "0")
+            ]
+            gratis = [m for m in gratis if "text" in str(m.get("architecture", {}).get("output_modalities", ["text"]))]
+            gratis.sort(key=lambda m: m.get("context_length") or 0, reverse=True)
+            _modelos_compat = [m["id"] for m in gratis[:5]]
+        except Exception as e:
+            print(f"  [outra IA] não consegui ver a lista de modelos grátis: {e}")
+    if _modelos_compat:
+        print(f"  [outra IA] modelos: {', '.join(_modelos_compat)}")
+    else:
+        print("  [outra IA] nenhum modelo grátis encontrado. Escolha um com IA_MODELO.")
+    return _modelos_compat
+
+
+def pedir_compat(mensagens: list) -> str:
+    import httpx
+
+    modelos = modelos_compat()
+    if not modelos:  # nunca usa modelo pago sem você escolher
+        raise FalhaCerebro("Não achei nenhuma IA grátis disponível agora, Comandante.")
+    erro = "Tive um problema com a outra IA. Tenta de novo."
+    for modelo in list(modelos):
+        try:
+            r = httpx.post(
+                f"{COMPAT_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {chave_compat()}", "X-Title": "Tanya"},
+                json={"model": modelo, "messages": mensagens},
+                timeout=90,
+            )
+        except httpx.HTTPError as e:
+            print(f"  [outra IA] sem conexão: {e}")
+            raise FalhaCerebro("Estou sem conexão com a internet.")
+        if r.status_code == 200:
+            try:
+                texto = r.json()["choices"][0]["message"].get("content") or ""
+            except (KeyError, IndexError, ValueError):
+                texto = ""
+            if texto.strip():
+                if modelo != modelos[0]:  # fica com o modelo que funcionou
+                    modelos.remove(modelo)
+                    modelos.insert(0, modelo)
+                return texto
+            print(f"  [outra IA] {modelo} respondeu vazio")
+            continue
+        print(f"  [outra IA] {r.status_code} ({modelo}): {r.text[:300]}")
+        if r.status_code in (401, 403):
+            print("  [chave] A chave da outra IA foi recusada. Confira OPENROUTER_API_KEY (começa com sk-or-).")
+            raise FalhaCerebro("A chave da outra IA foi recusada, Comandante.")
+        if r.status_code == 429:
+            erro = "As IAs grátis estão no limite agora, Comandante. Tente mais tarde."
+    raise FalhaCerebro(erro)
+
+
+historico_compat: list = []  # conversa em texto simples, para a outra IA continuar de onde parou
+
+
 _client = None
 
 
@@ -484,15 +579,34 @@ trocas = 0  # quantas falas houve desde a última reflexão
 def nova_conversa() -> None:
     global historico, sistema_atual
     historico = []
+    historico_compat.clear()
     sistema_atual = montar_sistema()  # o cérebro entra no começo de cada conversa
+
+
+def pensar_compat(pedido: str) -> str:
+    return pedir_compat(
+        [{"role": "system", "content": sistema_atual}]
+        + historico_compat[-20:]
+        + [{"role": "user", "content": pedido}]
+    )
+
+
+def cerebros() -> list:
+    """Ordem de tentativa: Gemini (grátis) > outra IA (OpenRouter grátis) > Claude (pago)."""
+    lista = []
+    if usa_gemini():
+        lista.append(("Gemini", pensar_gemini))
+    if usa_compat():
+        lista.append(("outra IA", pensar_compat))
+    return lista or [("Claude", pensar_claude)]
 
 
 def pensar(fala: str) -> str:
     global trocas
-    if len(historico) > MAX_MENSAGENS:
+    if max(len(historico), len(historico_compat)) > MAX_MENSAGENS:
         refletir()
         nova_conversa()
-    elif not historico:
+    elif not historico and not historico_compat:
         nova_conversa()
     contexto = ""
     skill = buscar_skills(fala)
@@ -502,8 +616,17 @@ def pensar(fala: str) -> str:
     if notas:
         contexto += f"(Notas do seu cérebro que podem ajudar:\n{notas})\n\n"
     pedido = f"{contexto}O Comandante disse: {fala}" if contexto else fala
-    texto = pensar_gemini(pedido) if usa_gemini() else pensar_claude(pedido)
+    lista = cerebros()
+    for i, (nome, funcao) in enumerate(lista):
+        try:
+            texto = funcao(pedido)
+            break
+        except FalhaCerebro as e:
+            if i + 1 == len(lista):
+                return str(e)  # nenhum cérebro respondeu: não vai para o diário
+            print(f"  [cérebro] {nome} falhou, tentando {lista[i + 1][0]}...")
     texto = limpar_para_fala(guardar_no_cerebro(texto))
+    historico_compat.extend([{"role": "user", "content": fala}, {"role": "assistant", "content": texto}])
     anotar_diario(fala, texto)
     trocas += 1
     return texto
@@ -549,7 +672,12 @@ def pensar_sozinha(sistema: str, pedido: str) -> str | None:
         if usa_gemini():
             passo = {"type": "user_input", "content": [{"type": "text", "text": pedido}]}
             r, _ = chamar_gemini(sistema, [passo])
-            return textos_gemini(r) if r is not None and r.status_code == 200 else None
+            if r is not None and r.status_code == 200 and textos_gemini(r):
+                return textos_gemini(r)
+        if usa_compat():
+            return pedir_compat([{"role": "system", "content": sistema}, {"role": "user", "content": pedido}])
+        if usa_gemini():
+            return None
         resp = cliente_claude().messages.create(
             model=MODELO, max_tokens=2000, system=sistema,
             messages=[{"role": "user", "content": pedido}],
@@ -605,17 +733,17 @@ def pensar_gemini(fala: str) -> str:
     r, erro_conexao = chamar_gemini(sistema_atual, historico + [passo])
     if erro_conexao:
         print(f"  [erro de conexão] {erro_conexao}")
-        return "Estou sem conexão com a internet."
+        raise FalhaCerebro("Estou sem conexão com a internet.")
 
     if r is None or r.status_code != 200:
         codigo = r.status_code if r is not None else 0
         if codigo == 429:
-            return "Atingi o limite grátis do Google por agora, Comandante. Tente mais tarde."
+            raise FalhaCerebro("Atingi o limite grátis do Google por agora, Comandante. Tente mais tarde.")
         if codigo in (400, 401, 403) and ("key" in r.text.lower() or "chave" in r.text.lower() or codigo != 400):
             print("  [chave] A chave do Gemini foi recusada. Crie outra em aistudio.google.com"
                   " (Get API key) e confira se não ficou 'sua-chave' ou espaços.")
-            return "Não consegui entrar no meu cérebro. A chave do Google foi recusada."
-        return "Tive um problema no servidor. Tenta de novo."
+            raise FalhaCerebro("Não consegui entrar no meu cérebro. A chave do Google foi recusada.")
+        raise FalhaCerebro("Tive um problema no servidor. Tenta de novo.")
 
     passos = r.json().get("steps", [])
     textos = [
@@ -625,7 +753,7 @@ def pensar_gemini(fala: str) -> str:
     ]
     if not textos:
         print(f"  [Gemini sem resposta] status={r.json().get('status')}")
-        return "Não consegui formular uma resposta. Tenta de novo."
+        raise FalhaCerebro("Não consegui formular uma resposta. Tenta de novo.")
     historico.append(passo)
     historico.extend(passos)  # devolve os passos sem mexer, como a documentação pede
     return "".join(textos)
@@ -989,9 +1117,9 @@ def main() -> None:
         return
     modo_texto = "--texto" in sys.argv
     apertar_enter = NO_CELULAR and "--continuo" not in sys.argv and not modo_texto
-    if usa_gemini():
-        print(f"  [cérebro] Gemini (grátis), modelo {GEMINI_MODELOS[0]}")
-        if "sua-chave" in os.getenv("GEMINI_API_KEY", ""):
+    if usa_gemini() or usa_compat():
+        print(f"  [cérebro] ordem: {' > '.join(n for n, _ in cerebros())}")
+        if "sua-chave" in os.getenv("GEMINI_API_KEY", "") + chave_compat():
             print("  [chave] Você deixou o texto de exemplo 'sua-chave'. Troque pela chave de verdade.")
     else:
         print(f"  [cérebro] Claude (pago), modelo {MODELO}")

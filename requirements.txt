@@ -1,0 +1,6 @@
+anthropic
+httpx
+edge-tts
+pygame
+SpeechRecognition
+pyaudio

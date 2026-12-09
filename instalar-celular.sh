@@ -5,15 +5,13 @@ set -e
 echo ">> Atualizando o Termux..."
 pkg update -y && pkg upgrade -y
 
-echo ">> Instalando Python, ponte com o Android e compiladores..."
-pkg install -y python termux-api rust binutils clang
+echo ">> Instalando Python, ponte com o Android e tocador de som..."
+pkg install -y python termux-api mpv
 
-echo ">> Instalando o cérebro (pode levar 10-20 min na primeira vez)..."
-export ANDROID_API_LEVEL=$(getprop ro.build.version.sdk)
-pip install anthropic
+echo ">> Instalando a conexão com o cérebro (Gemini grátis)..."
+pip install httpx
 
-echo ">> Opcional: voz Francisca (mais bonita que a do Android)..."
-pkg install -y mpv || true
+echo ">> Voz Francisca (grátis)..."
 AIOHTTP_NO_EXTENSIONS=1 pip install edge-tts || echo "   (sem voz Francisca, vou usar a voz do Android)"
 
 mkdir -p ~/tanya
@@ -26,4 +24,4 @@ EOF
 chmod +x "$PREFIX/bin/tanya"
 
 echo
-echo "Pronto! Agora configure as chaves (veja o guia) e digite:  tanya"
+echo "Pronto! Agora configure a chave grátis do Gemini (veja o CELULAR.md) e digite:  tanya"

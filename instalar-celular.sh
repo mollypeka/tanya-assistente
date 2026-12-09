@@ -3,7 +3,8 @@
 set -e
 
 echo ">> Atualizando o Termux..."
-pkg update -y && pkg upgrade -y
+pkg update -y
+yes | apt-get -y -o Dpkg::Options::="--force-confnew" upgrade || true
 
 echo ">> Instalando Python, ponte com o Android e tocador de som..."
 pkg install -y python termux-api mpv

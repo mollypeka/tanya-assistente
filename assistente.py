@@ -1,7 +1,7 @@
 """
 Assistente de voz feminina estilo "Jarvis".
 
-- Cérebro: Claude (na nuvem da Anthropic) + pesquisa na internet.
+- Cérebro: Gemini (Google, grátis) se houver GEMINI_API_KEY; senão Claude (Anthropic, pago).
 - Ouvido: reconhecimento de voz do Google (na nuvem).
 - Voz: Microsoft Edge Neural TTS, voz feminina pt-BR (na nuvem, grátis).
 - Memória: aprende fatos sobre você e guarda em memoria.json.
@@ -29,8 +29,6 @@ import time
 from pathlib import Path
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
-
-import anthropic
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
@@ -85,8 +83,28 @@ def aprender(novos: list[str]) -> None:
     salvar_memoria(fatos)
 
 
-# ------------------------------ CÉREBRO (CLAUDE) ------------------------------
-client = anthropic.Anthropic()  # usa ANTHROPIC_API_KEY ou o login do `ant auth login`
+# ------------------------------ CÉREBRO ------------------------------
+# Grátis: Gemini (Google), se a variável GEMINI_API_KEY existir.
+# Pago: Claude (Anthropic), se não houver chave do Gemini.
+GEMINI_MODELOS = [os.getenv("ASSISTENTE_GEMINI_MODELO", "gemini-4-hydrogen"), "gemini-3.5-flash-lite"]
+
+
+def usa_gemini() -> bool:
+    return bool(os.getenv("GEMINI_API_KEY", "").strip())
+
+
+_client = None
+
+
+def cliente_claude():
+    global _client
+    if _client is None:
+        import anthropic
+
+        _client = anthropic.Anthropic()  # usa ANTHROPIC_API_KEY ou o login do `ant auth login`
+    return _client
+
+
 historico: list = []
 sistema_atual = ""
 
@@ -96,6 +114,10 @@ def montar_sistema() -> str:
     lista = "\n".join(f"- {f}" for f in fatos) or "(ainda não sei nada sobre o usuário)"
     hoje = datetime.date.today().strftime("%d/%m/%Y")
     personalidade = ARQ_PERSONALIDADE.read_text(encoding="utf-8").strip() if ARQ_PERSONALIDADE.exists() else ""
+    if usa_gemini():
+        pesquisa = "- Você não tem acesso à internet: para notícias, preços e clima de hoje, avise que não consegue ver informação em tempo real."
+    else:
+        pesquisa = "- Use a pesquisa na internet quando a pergunta depender de informação atual (notícias, preços, clima, resultados)."
     return f"""Você é {NOME}, uma assistente pessoal de voz, feminina, inteligente e espirituosa.
 Fale sempre em português do Brasil. Hoje é {hoje}.
 
@@ -104,7 +126,7 @@ Fale sempre em português do Brasil. Hoje é {hoje}.
 Suas respostas serão FALADAS em voz alta, então:
 - Seja breve e natural, como numa conversa (1 a 4 frases, a menos que peçam detalhes).
 - Não use markdown, listas, asteriscos, emojis nem links.
-- Use a pesquisa na internet quando a pergunta depender de informação atual (notícias, preços, clima, resultados).
+{pesquisa}
 
 O que você já sabe sobre o usuário (memória de longo prazo):
 {lista}
@@ -123,7 +145,73 @@ def nova_conversa() -> None:
 def pensar(fala: str) -> str:
     if not historico or len(historico) > MAX_MENSAGENS:
         nova_conversa()
+    texto = pensar_gemini(fala) if usa_gemini() else pensar_claude(fala)
+    novos = re.findall(r"<lembrar>(.*?)</lembrar>", texto, flags=re.S)
+    if novos:
+        aprender(novos)
+    texto = re.sub(r"<lembrar>.*?</lembrar>", "", texto, flags=re.S)
+    return limpar_para_fala(texto)
 
+
+def pensar_gemini(fala: str) -> str:
+    import httpx
+
+    chave = os.getenv("GEMINI_API_KEY", "").strip()
+    passo = {"type": "user_input", "content": [{"type": "text", "text": fala}]}
+    r = None
+    for modelo in dict.fromkeys(GEMINI_MODELOS):
+        try:
+            r = httpx.post(
+                "https://generativelanguage.googleapis.com/v1beta/interactions",
+                headers={"x-goog-api-key": chave, "Api-Revision": "2026-05-20"},
+                json={
+                    "model": modelo,
+                    "store": False,  # a conversa fica só no seu aparelho
+                    "system_instruction": sistema_atual,
+                    "input": historico + [passo],
+                },
+                timeout=90,
+            )
+        except httpx.HTTPError as e:
+            print(f"  [erro de conexão] {e}")
+            return "Estou sem conexão com a internet."
+        if r.status_code == 200:
+            if modelo != GEMINI_MODELOS[0]:  # fica com o modelo que funcionou
+                GEMINI_MODELOS.remove(modelo)
+                GEMINI_MODELOS.insert(0, modelo)
+            break
+        print(f"  [erro do Gemini] {r.status_code} ({modelo}): {r.text[:300]}")
+        if r.status_code not in (404, 429, 500, 503):
+            break  # chave errada etc.: trocar de modelo não ajuda
+
+    if r is None or r.status_code != 200:
+        codigo = r.status_code if r is not None else 0
+        if codigo == 429:
+            return "Atingi o limite grátis do Google por agora, Comandante. Tente mais tarde."
+        if codigo in (400, 401, 403) and ("key" in r.text.lower() or "chave" in r.text.lower() or codigo != 400):
+            print("  [chave] A chave do Gemini foi recusada. Crie outra em aistudio.google.com"
+                  " (Get API key) e confira se não ficou 'sua-chave' ou espaços.")
+            return "Não consegui entrar no meu cérebro. A chave do Google foi recusada."
+        return "Tive um problema no servidor. Tenta de novo."
+
+    passos = r.json().get("steps", [])
+    textos = [
+        c.get("text", "")
+        for s in passos if s.get("type") == "model_output"
+        for c in s.get("content", []) if c.get("type") == "text"
+    ]
+    if not textos:
+        print(f"  [Gemini sem resposta] status={r.json().get('status')}")
+        return "Não consegui formular uma resposta. Tenta de novo."
+    historico.append(passo)
+    historico.extend(passos)  # devolve os passos sem mexer, como a documentação pede
+    return "".join(textos)
+
+
+def pensar_claude(fala: str) -> str:
+    import anthropic
+
+    client = cliente_claude()
     historico.append({"role": "user", "content": fala})
     textos: list[str] = []
     try:
@@ -170,12 +258,7 @@ def pensar(fala: str) -> str:
         nova_conversa()
         return "Desculpa, com isso eu não posso ajudar."
 
-    texto = "".join(textos)
-    novos = re.findall(r"<lembrar>(.*?)</lembrar>", texto, flags=re.S)
-    if novos:
-        aprender(novos)
-    texto = re.sub(r"<lembrar>.*?</lembrar>", "", texto, flags=re.S)
-    return limpar_para_fala(texto)
+    return "".join(textos)
 
 
 def verificar_chave() -> None:
@@ -350,9 +433,16 @@ DESPEDIDAS = ("desligar", "pode desligar", "tchau", "até logo", "encerrar")
 def main() -> None:
     modo_texto = "--texto" in sys.argv
     apertar_enter = NO_CELULAR and "--continuo" not in sys.argv and not modo_texto
-    chave = os.getenv("ANTHROPIC_API_KEY", "")
-    if NO_CELULAR and (not chave or "sua-chave" in chave or not chave.strip().startswith("sk-ant-")):
-        verificar_chave()
+    if usa_gemini():
+        print(f"  [cérebro] Gemini (grátis), modelo {GEMINI_MODELOS[0]}")
+        if "sua-chave" in os.getenv("GEMINI_API_KEY", ""):
+            print("  [chave] Você deixou o texto de exemplo 'sua-chave'. Troque pela chave de verdade.")
+    else:
+        print(f"  [cérebro] Claude (pago), modelo {MODELO}")
+        chave = os.getenv("ANTHROPIC_API_KEY", "")
+        if NO_CELULAR and (not chave or "sua-chave" in chave or not chave.strip().startswith("sk-ant-")):
+            verificar_chave()
+            print("  [dica] Para usar grátis, configure GEMINI_API_KEY (veja o CELULAR.md).")
     nova_conversa()
     if modo_texto:
         falar(f"Major {NOME} se apresentando, Comandante. Aguardo ordens por escrito.")

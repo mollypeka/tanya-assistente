@@ -54,6 +54,9 @@ ESTILOS_VOZ = {
     "5": ("pt-BR-ThalitaMultilingualNeural", "+60Hz", "+12%"),
 }
 ESTILO_VOZ = os.getenv("ASSISTENTE_ESTILO_VOZ", "2")
+# Estilo "6" = voz Dora (Kokoro, código aberto, roda no aparelho). Instale com instalar-dora.sh
+USAR_DORA = ESTILO_VOZ == "6"
+DORA_VELOCIDADE = float(os.getenv("ASSISTENTE_DORA_VELOCIDADE", "1.05"))
 VOZ, TOM_HZ, VELOCIDADE = ESTILOS_VOZ.get(ESTILO_VOZ, ESTILOS_VOZ["2"])
 VOZ = os.getenv("ASSISTENTE_VOZ", VOZ)
 MODELO = os.getenv("ASSISTENTE_MODELO", "claude-opus-5-5")
@@ -65,6 +68,7 @@ NO_CELULAR = "com.termux" in os.environ.get("PREFIX", "")  # rodando no Termux (
 PASTA = Path(__file__).resolve().parent
 ARQ_MEMORIA = PASTA / "memoria.json"
 ARQ_PERSONALIDADE = PASTA / "personalidade.txt"  # edite este arquivo para mudar o jeito dela
+DORA_PASTA = PASTA / "dora"
 
 
 # ------------------------------ MEMÓRIA ------------------------------
@@ -311,10 +315,114 @@ def falar(texto: str) -> None:
 
 _aviso_openai = False
 
+# --- Voz Dora (Kokoro) ---
+# A biblioteca kokoro-onnx pede dois pacotes que não existem para Android
+# (espeakng_loader e phonemizer). Aqui criamos versões mínimas que usam o
+# programa espeak-ng do Termux. Só são usadas se os pacotes reais não existirem.
+_COMPAT = {
+    "espeakng_loader.py": (
+        "import os\n"
+        "P = os.environ.get('PREFIX', '/usr')\n"
+        "def get_library_path():\n"
+        "    lib = os.path.join(P, 'lib', 'libespeak-ng.so')\n"
+        "    return lib if os.path.exists(lib) else 'libc.so'\n"
+        "def get_data_path():\n"
+        "    return os.path.join(P, 'share', 'espeak-ng-data')\n"
+    ),
+    "phonemizer/__init__.py": (
+        "import re, shutil, subprocess\n"
+        "_BIN = shutil.which('espeak-ng') or shutil.which('espeak') or 'espeak-ng'\n"
+        "def _ipa(trecho, lang):\n"
+        "    r = subprocess.run([_BIN, '-q', '--ipa', '-v', lang, trecho], capture_output=True, text=True)\n"
+        "    return ' '.join(r.stdout.replace('_', ' ').split())\n"
+        "def phonemize(text, language='pt-br', preserve_punctuation=True, with_stress=True, **kw):\n"
+        "    saida = ''\n"
+        "    for parte in re.split(r'([.,!?;:])', text):\n"
+        "        if not parte.strip():\n"
+        "            continue\n"
+        "        if parte in '.,!?;:':\n"
+        "            saida += parte\n"
+        "        else:\n"
+        "            saida += (' ' if saida else '') + _ipa(parte.strip(), language)\n"
+        "    return saida\n"
+    ),
+    "phonemizer/backend/__init__.py": "",
+    "phonemizer/backend/espeak/__init__.py": "",
+    "phonemizer/backend/espeak/wrapper.py": (
+        "class EspeakWrapper:\n"
+        "    @staticmethod\n"
+        "    def set_data_path(p):\n"
+        "        pass\n"
+        "    @staticmethod\n"
+        "    def set_library(p):\n"
+        "        pass\n"
+    ),
+}
+_kokoro = None
+_kokoro_falhou = False
 
-def gerar_audio(texto: str, arq: Path) -> bool:
-    """Gera o MP3 da fala. 1º: voz expressiva da OpenAI (se houver chave). 2º: voz Francisca."""
+
+def carregar_dora():
+    global _kokoro, _kokoro_falhou
+    if _kokoro is not None or _kokoro_falhou:
+        return _kokoro
+    modelo, vozes = DORA_PASTA / "kokoro-v1.0.onnx", DORA_PASTA / "voices-v1.0.bin"
+    if not (modelo.exists() and vozes.exists()):
+        print("  [voz Dora] arquivos não encontrados. Rode: bash ~/tanya-assistente/instalar-dora.sh")
+        _kokoro_falhou = True
+        return None
+    try:
+        compat = DORA_PASTA / "compat"
+        for nome, codigo in _COMPAT.items():
+            destino = compat / nome
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            if not destino.exists() or destino.read_text(encoding="utf-8") != codigo:
+                destino.write_text(codigo, encoding="utf-8")
+        sys.path.append(str(compat))  # no fim: pacotes reais, se existirem, têm prioridade
+
+        from kokoro_onnx import Kokoro
+
+        print("  [voz Dora] carregando (alguns segundos na primeira vez)...")
+        _kokoro = Kokoro(str(modelo), str(vozes))
+    except Exception as e:
+        print(f"  [voz Dora indisponível, usando outra voz] {e}")
+        _kokoro_falhou = True
+    return _kokoro
+
+
+def gerar_dora(texto: str, arq: Path) -> bool:
+    global _kokoro_falhou
+    k = carregar_dora()
+    if k is None:
+        return False
+    try:
+        import wave
+
+        import numpy as np
+
+        amostras, taxa = k.create(texto, voice="pf_dora", speed=DORA_VELOCIDADE, lang="pt-br")
+        dados = (np.clip(amostras, -1.0, 1.0) * 32767).astype(np.int16)
+        with wave.open(str(arq), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(taxa)
+            w.writeframes(dados.tobytes())
+        return True
+    except Exception as e:
+        print(f"  [voz Dora falhou, usando outra voz] {e}")
+        _kokoro_falhou = True
+        return False
+
+
+def gerar_audio(texto: str, base: Path) -> Path | None:
+    """Gera o arquivo de som da fala e devolve o caminho (ou None se nenhuma voz funcionar).
+    Ordem: Dora (se estilo 6) > OpenAI (se houver chave) > Microsoft Edge."""
     global _aviso_openai
+    if USAR_DORA and not _kokoro_falhou:
+        wav = base.with_suffix(".wav")
+        if gerar_dora(texto, wav):
+            return wav
+    arq = base.with_suffix(".mp3")
     chave = os.getenv("OPENAI_API_KEY", "").strip()
     if chave and not _aviso_openai:
         try:
@@ -338,7 +446,7 @@ def gerar_audio(texto: str, arq: Path) -> bool:
                 )
                 if r.status_code == 200:
                     arq.write_bytes(r.content)
-                    return True
+                    return arq
                 erro = f"{r.status_code} ({modelo}): {r.text[:300]}"
                 if r.status_code in (401, 403, 429):
                     break  # chave errada, sem permissão ou sem crédito: trocar de modelo não ajuda
@@ -355,16 +463,17 @@ def gerar_audio(texto: str, arq: Path) -> bool:
         asyncio.run(
             edge_tts.Communicate(texto, VOZ, rate=VELOCIDADE, pitch=TOM_HZ).save(str(arq))
         )
-        return True
+        return arq
     except Exception as e:
         print(f"  [voz Francisca indisponível] {e}")
-        return False
+        return None
 
 
 def falar_celular(texto: str) -> None:
-    # Voz da OpenAI ou Francisca se o mpv estiver instalado; senão, a voz do Android.
-    arq = Path(tempfile.gettempdir()) / "assistente_fala.mp3"
-    if shutil.which("mpv") and gerar_audio(texto, arq):
+    # Dora, OpenAI ou Francisca se o mpv estiver instalado; senão, a voz do Android.
+    base = Path(tempfile.gettempdir()) / "assistente_fala"
+    arq = gerar_audio(texto, base) if shutil.which("mpv") else None
+    if arq:
         subprocess.run(["mpv", "--no-video", "--really-quiet", str(arq)])
         arq.unlink(missing_ok=True)
         return
@@ -380,9 +489,11 @@ def falar_pc(texto: str) -> None:
         pygame.mixer.init()
         _mixer_pronto = True
 
-    arq = Path(tempfile.gettempdir()) / f"assistente_{int(time.time() * 1000)}.mp3"
+    base = Path(tempfile.gettempdir()) / f"assistente_{int(time.time() * 1000)}"
+    arq = None
     try:
-        if not gerar_audio(texto, arq):
+        arq = gerar_audio(texto, base)
+        if not arq:
             return
         pygame.mixer.music.load(str(arq))
         pygame.mixer.music.play()
@@ -392,7 +503,8 @@ def falar_pc(texto: str) -> None:
     except Exception as e:  # sem internet ou sem áudio: pelo menos o texto aparece
         print(f"  [voz indisponível] {e}")
     finally:
-        arq.unlink(missing_ok=True)
+        if arq:
+            arq.unlink(missing_ok=True)
 
 
 # ------------------------------ OUVIDO (ESCUTAR) ------------------------------
@@ -445,11 +557,18 @@ DESPEDIDAS = ("desligar", "pode desligar", "tchau", "até logo", "encerrar")
 
 def testar_voz() -> None:
     """Toca todos os estilos de voz para você escolher o seu."""
-    global VOZ, TOM_HZ, VELOCIDADE
+    global VOZ, TOM_HZ, VELOCIDADE, USAR_DORA
+    frase = "Major Tanya Degurechaff se apresentando, Comandante. Missão cumprida."
+    if (DORA_PASTA / "kokoro-v1.0.onnx").exists():
+        USAR_DORA = True
+        print("\n--- Estilo 6: voz Dora (Kokoro, roda no aparelho)")
+        falar(f"Estilo 6. {frase}")
+        USAR_DORA = False
+        time.sleep(0.5)
     for n, (voz, tom, vel) in ESTILOS_VOZ.items():
         VOZ, TOM_HZ, VELOCIDADE = voz, tom, vel
         print(f"\n--- Estilo {n}: {voz}, tom {tom}, velocidade {vel}")
-        falar(f"Estilo {n}. Major Tanya Degurechaff se apresentando, Comandante. Missão cumprida.")
+        falar(f"Estilo {n}. {frase}")
         time.sleep(0.5)
     print("\nGostou de algum? Salve o número escolhido (exemplo com o estilo 3):")
     print("  sed -i '/ASSISTENTE_ESTILO_VOZ/d' ~/.bashrc && echo 'export ASSISTENTE_ESTILO_VOZ=\"3\"' >> ~/.bashrc && source ~/.bashrc")

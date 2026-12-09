@@ -44,8 +44,18 @@ TOM_DE_VOZ = os.getenv("ASSISTENTE_TOM", (
     "controlada e bem articulada, ritmo de comando. Leve sarcasmo frio nas ironias, "
     "um toque de orgulho. Nunca soe fofa nem infantil."
 ))
-# Voz grátis de reserva (Microsoft Edge)
-VOZ = os.getenv("ASSISTENTE_VOZ", "pt-BR-FranciscaNeural")
+# Voz grátis (Microsoft Edge). Estilos de garota jovem: teste com  tanya --testar-voz
+ESTILOS_VOZ = {
+    #     voz                               tom      velocidade
+    "1": ("pt-BR-ThalitaMultilingualNeural", "+20Hz", "+5%"),
+    "2": ("pt-BR-ThalitaMultilingualNeural", "+40Hz", "+8%"),
+    "3": ("pt-BR-FranciscaNeural", "+35Hz", "+5%"),
+    "4": ("pt-BR-FranciscaNeural", "+60Hz", "+10%"),
+    "5": ("pt-BR-ThalitaMultilingualNeural", "+60Hz", "+12%"),
+}
+ESTILO_VOZ = os.getenv("ASSISTENTE_ESTILO_VOZ", "2")
+VOZ, TOM_HZ, VELOCIDADE = ESTILOS_VOZ.get(ESTILO_VOZ, ESTILOS_VOZ["2"])
+VOZ = os.getenv("ASSISTENTE_VOZ", VOZ)
 MODELO = os.getenv("ASSISTENTE_MODELO", "claude-opus-5-5")
 SEGUNDOS_CONVERSA = 40      # depois de chamar, ela escuta sem precisar do nome por X segundos
 MAX_MENSAGENS = 60          # depois disso a conversa recomeça (a memória permanente continua)
@@ -342,7 +352,9 @@ def gerar_audio(texto: str, arq: Path) -> bool:
     try:
         import edge_tts
 
-        asyncio.run(edge_tts.Communicate(texto, VOZ, rate="+8%").save(str(arq)))
+        asyncio.run(
+            edge_tts.Communicate(texto, VOZ, rate=VELOCIDADE, pitch=TOM_HZ).save(str(arq))
+        )
         return True
     except Exception as e:
         print(f"  [voz Francisca indisponível] {e}")
@@ -356,7 +368,8 @@ def falar_celular(texto: str) -> None:
         subprocess.run(["mpv", "--no-video", "--really-quiet", str(arq)])
         arq.unlink(missing_ok=True)
         return
-    subprocess.run(["termux-tts-speak", "-l", "pt", "-n", "BR", "-r", "1.1", texto])
+    # voz do Android, mais aguda para soar jovem
+    subprocess.run(["termux-tts-speak", "-l", "pt", "-n", "BR", "-p", "1.4", "-r", "1.1", texto])
 
 
 def falar_pc(texto: str) -> None:
@@ -430,7 +443,22 @@ def ouvir_pc() -> str:
 DESPEDIDAS = ("desligar", "pode desligar", "tchau", "até logo", "encerrar")
 
 
+def testar_voz() -> None:
+    """Toca todos os estilos de voz para você escolher o seu."""
+    global VOZ, TOM_HZ, VELOCIDADE
+    for n, (voz, tom, vel) in ESTILOS_VOZ.items():
+        VOZ, TOM_HZ, VELOCIDADE = voz, tom, vel
+        print(f"\n--- Estilo {n}: {voz}, tom {tom}, velocidade {vel}")
+        falar(f"Estilo {n}. Major Tanya Degurechaff se apresentando, Comandante. Missão cumprida.")
+        time.sleep(0.5)
+    print("\nGostou de algum? Salve o número escolhido (exemplo com o estilo 3):")
+    print("  sed -i '/ASSISTENTE_ESTILO_VOZ/d' ~/.bashrc && echo 'export ASSISTENTE_ESTILO_VOZ=\"3\"' >> ~/.bashrc && source ~/.bashrc")
+
+
 def main() -> None:
+    if "--testar-voz" in sys.argv:
+        testar_voz()
+        return
     modo_texto = "--texto" in sys.argv
     apertar_enter = NO_CELULAR and "--continuo" not in sys.argv and not modo_texto
     if usa_gemini():

@@ -142,9 +142,11 @@ def pensar(fala: str) -> str:
             textos += [b.text for b in resp.content if b.type == "text"]
             if resp.stop_reason != "pause_turn":
                 break
-    except anthropic.AuthenticationError:
+    except anthropic.AuthenticationError as e:
         historico.pop()
-        return "Não consegui entrar no meu cérebro. Confira a chave da API ou rode ant auth login."
+        print(f"  [erro de login no cérebro] {e.message}")
+        verificar_chave()
+        return "Não consegui entrar no meu cérebro. A chave da Anthropic foi recusada."
     except anthropic.RateLimitError:
         historico.pop()
         return "Estou recebendo pedidos demais agora. Tenta de novo em um minutinho."
@@ -154,7 +156,15 @@ def pensar(fala: str) -> str:
     except anthropic.APIStatusError as e:
         historico.pop()
         print(f"  [erro da API] {e.status_code}: {e.message}")
+        if "credit" in str(e.message).lower():
+            print("  [dica] adicione créditos em console.anthropic.com > Billing (é separado do plano do claude.ai).")
+            return "Meu cérebro está sem créditos, Comandante. Adicione saldo no Console da Anthropic."
         return "Tive um problema no servidor. Tenta de novo."
+    except Exception as e:  # ex.: nenhuma chave configurada
+        historico.pop()
+        print(f"  [erro] {e}")
+        verificar_chave()
+        return "Não consegui entrar no meu cérebro. Veja a mensagem na tela."
 
     if resp.stop_reason == "refusal":
         nova_conversa()
@@ -166,6 +176,24 @@ def pensar(fala: str) -> str:
         aprender(novos)
     texto = re.sub(r"<lembrar>.*?</lembrar>", "", texto, flags=re.S)
     return limpar_para_fala(texto)
+
+
+def verificar_chave() -> None:
+    """Mostra o que há de errado com a chave da Anthropic, sem revelar a chave."""
+    chave = os.getenv("ANTHROPIC_API_KEY", "")
+    if not chave:
+        print("  [chave] ANTHROPIC_API_KEY não está definida neste terminal."
+              " No celular: rode  source ~/.bashrc  (ou feche e abra o Termux).")
+    elif "sua-chave" in chave:
+        print("  [chave] Você deixou o texto de exemplo 'sua-chave-anthropic'. Troque pela chave de verdade.")
+    elif chave != chave.strip() or " " in chave:
+        print("  [chave] A chave tem espaços. Copie de novo, sem espaços antes ou depois.")
+    elif not chave.startswith("sk-ant-"):
+        print(f"  [chave] A chave deveria começar com 'sk-ant-', mas começa com '{chave[:6]}'."
+              " Crie uma em console.anthropic.com > API Keys.")
+    else:
+        print(f"  [chave] Formato ok (sk-ant-...{chave[-4:]}, {len(chave)} caracteres)."
+              " Se foi recusada, ela pode ter sido apagada no Console: crie uma nova.")
 
 
 def limpar_para_fala(texto: str) -> str:
@@ -194,30 +222,40 @@ _aviso_openai = False
 def gerar_audio(texto: str, arq: Path) -> bool:
     """Gera o MP3 da fala. 1º: voz expressiva da OpenAI (se houver chave). 2º: voz Francisca."""
     global _aviso_openai
-    chave = os.getenv("OPENAI_API_KEY")
-    if chave:
+    chave = os.getenv("OPENAI_API_KEY", "").strip()
+    if chave and not _aviso_openai:
         try:
             import httpx  # já vem junto com o pacote anthropic
 
-            r = httpx.post(
-                "https://api.openai.com/v1/audio/speech",
-                headers={"Authorization": f"Bearer {chave}"},
-                json={
-                    "model": VOZ_OPENAI_MODELO,
-                    "voice": VOZ_OPENAI,
-                    "input": texto[:4000],
-                    "instructions": TOM_DE_VOZ,
-                    "response_format": "mp3",
-                },
-                timeout=60,
-            )
-            r.raise_for_status()
-            arq.write_bytes(r.content)
-            return True
+            # tenta o modelo escolhido; se ele não existir, tenta os de reserva
+            modelos = [VOZ_OPENAI_MODELO, "gpt-4o-mini-tts", "tts-1"]
+            erro = ""
+            for modelo in dict.fromkeys(modelos):
+                corpo = {"model": modelo, "voice": VOZ_OPENAI, "input": texto[:4000],
+                         "response_format": "mp3"}
+                if modelo.startswith("tts-1"):
+                    corpo["voice"] = "nova"  # tts-1 não tem marin nem aceita instruções
+                else:
+                    corpo["instructions"] = TOM_DE_VOZ
+                r = httpx.post(
+                    "https://api.openai.com/v1/audio/speech",
+                    headers={"Authorization": f"Bearer {chave}"},
+                    json=corpo,
+                    timeout=60,
+                )
+                if r.status_code == 200:
+                    arq.write_bytes(r.content)
+                    return True
+                erro = f"{r.status_code} ({modelo}): {r.text[:300]}"
+                if r.status_code in (401, 403, 429):
+                    break  # chave errada, sem permissão ou sem crédito: trocar de modelo não ajuda
+            raise RuntimeError(erro)
         except Exception as e:
-            if not _aviso_openai:
-                print(f"  [voz OpenAI falhou, usando a Francisca] {e}")
-                _aviso_openai = True
+            print(f"  [voz OpenAI falhou, usando a Francisca] {e}")
+            if "401" in str(e) or "429" in str(e):
+                print("  [dica] 401 = chave errada. 429 'insufficient_quota' = conta OpenAI sem crédito"
+                      " (adicione saldo em platform.openai.com > Billing).")
+            _aviso_openai = True  # não tenta de novo nesta sessão, para não atrasar a fala
     try:
         import edge_tts
 
@@ -312,6 +350,9 @@ DESPEDIDAS = ("desligar", "pode desligar", "tchau", "até logo", "encerrar")
 def main() -> None:
     modo_texto = "--texto" in sys.argv
     apertar_enter = NO_CELULAR and "--continuo" not in sys.argv and not modo_texto
+    chave = os.getenv("ANTHROPIC_API_KEY", "")
+    if NO_CELULAR and (not chave or "sua-chave" in chave or not chave.strip().startswith("sk-ant-")):
+        verificar_chave()
     nova_conversa()
     if modo_texto:
         falar(f"Major {NOME} se apresentando, Comandante. Aguardo ordens por escrito.")

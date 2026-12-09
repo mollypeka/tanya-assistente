@@ -71,30 +71,331 @@ ARQ_PERSONALIDADE = PASTA / "personalidade.txt"  # edite este arquivo para mudar
 DORA_PASTA = PASTA / "dora"
 
 
-# ------------------------------ MEMÓRIA ------------------------------
-def carregar_memoria() -> list[str]:
-    if ARQ_MEMORIA.exists():
-        try:
-            return json.loads(ARQ_MEMORIA.read_text(encoding="utf-8")).get("fatos", [])
-        except (json.JSONDecodeError, OSError):
-            return []
-    return []
+# ------------------------------ CÉREBRO NO OBSIDIAN ------------------------------
+# A memória dela é um cofre do Obsidian: notas em Markdown ligadas com [[links]].
+# No celular fica em Armazenamento interno/Obsidian/Tanya (abra no app Obsidian).
+def achar_cofre() -> Path:
+    if os.getenv("TANYA_COFRE"):
+        return Path(os.path.expanduser(os.environ["TANYA_COFRE"]))
+    if NO_CELULAR:
+        compartilhado = Path.home() / "storage" / "shared"
+        if compartilhado.exists():
+            return compartilhado / "Obsidian" / "Tanya"
+        return PASTA / "cerebro"  # sem permissão de armazenamento (rode termux-setup-storage)
+    return PASTA / "Cerebro-Tanya"
 
 
-def salvar_memoria(fatos: list[str]) -> None:
-    ARQ_MEMORIA.write_text(
-        json.dumps({"fatos": fatos}, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+COFRE = achar_cofre()
+PASTAS_COFRE = {"nota": "Conhecimento", "opiniao": "Opiniões"}
+
+
+def hoje_str() -> str:
+    return datetime.date.today().isoformat()
+
+
+def agora_str() -> str:
+    return datetime.datetime.now().strftime("%H:%M")
+
+
+def nome_seguro(titulo: str) -> str:
+    """Título de nota sem caracteres que quebram o Obsidian (nem caminhos)."""
+    t = re.sub(r'[\\/:*?"<>|#^\[\]]', "", titulo)
+    t = re.sub(r"\.{2,}", ".", t).strip().strip(".")
+    return t[:60].strip() or "Sem título"
+
+
+def ler(arq: Path) -> str:
+    try:
+        return arq.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def acrescentar(arq: Path, texto: str, cabecalho: str = "") -> None:
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    novo = not arq.exists()
+    with arq.open("a", encoding="utf-8") as f:
+        if novo and cabecalho:
+            f.write(cabecalho)
+        f.write(texto)
+
+
+def preparar_cofre() -> None:
+    """Cria o cofre na primeira vez e traz a memória antiga (memoria.json)."""
+    COFRE.mkdir(parents=True, exist_ok=True)
+    leia = COFRE / "Leia-me.md"
+    if not leia.exists():
+        leia.write_text(
+            "# Cérebro da Tanya\n\n"
+            "Este cofre é a memória da Major [[Tanya]]. Ela escreve aqui sozinha.\n\n"
+            "- [[Tanya]]: quem ela é e o que descobriu sobre si mesma\n"
+            "- [[Comandante]]: o que ela sabe sobre você\n"
+            "- [[Estado]]: o humor dela agora\n"
+            "- Conhecimento/: coisas que ela aprendeu\n"
+            "- Opiniões/: opiniões próprias dela\n"
+            "- Diário/: o que aconteceu em cada dia\n"
+            "- Reflexões/: o que ela pensou sozinha depois das conversas\n"
+            "- Skills/: habilidades. Coloque aqui arquivos .md ou .txt (ou pastas com SKILL.md).\n"
+            "  Podem ser enormes: ela lê só os pedaços que servem para cada pedido.\n\n"
+            "Você pode editar qualquer nota: ela passa a saber o que estiver escrito.\n"
+            "Abra o Gráfico (Graph view) para ver as conexões da mente dela.\n",
+            encoding="utf-8",
+        )
+    if not (COFRE / "Tanya.md").exists():
+        (COFRE / "Tanya.md").write_text(
+            "# Tanya\n\nSou a Major Tanya Degurechaff, assistente do [[Comandante]].\n"
+            "Meu humor atual fica em [[Estado]].\n\n## O que descobri sobre mim\n",
+            encoding="utf-8",
+        )
+    cmd = COFRE / "Comandante.md"
+    if not cmd.exists():
+        antigos = []
+        if ARQ_MEMORIA.exists():  # memória da versão anterior
+            try:
+                antigos = json.loads(ARQ_MEMORIA.read_text(encoding="utf-8")).get("fatos", [])
+            except (json.JSONDecodeError, OSError):
+                pass
+        cmd.write_text(
+            "# Comandante\n\nO que a [[Tanya]] sabe sobre você.\n\n"
+            + "".join(f"- {f}\n" for f in antigos),
+            encoding="utf-8",
+        )
+
+
+def fatos_comandante() -> list[str]:
+    return [l[2:].strip() for l in ler(COFRE / "Comandante.md").splitlines() if l.startswith("- ")]
 
 
 def aprender(novos: list[str]) -> None:
-    fatos = carregar_memoria()
+    conhecidos = {f.lower() for f in fatos_comandante()}
     for f in novos:
-        f = f.strip()
-        if f and f not in fatos:
-            fatos.append(f)
-            print(f"  [memória] aprendi: {f}")
-    salvar_memoria(fatos)
+        f = " ".join(f.split())
+        if f and f.lower() not in conhecidos:
+            acrescentar(COFRE / "Comandante.md", f"- {f}\n")
+            conhecidos.add(f.lower())
+            print(f"  [cérebro] aprendi: {f}")
+
+
+def esquecer_comandante() -> None:
+    """Não apaga de vez: guarda uma cópia em Lixeira/ (dá para recuperar)."""
+    cmd = COFRE / "Comandante.md"
+    if cmd.exists():
+        lixo = COFRE / "Lixeira" / f"Comandante {datetime.datetime.now():%Y-%m-%d %H-%M}.md"
+        lixo.parent.mkdir(parents=True, exist_ok=True)
+        cmd.replace(lixo)
+    if ARQ_MEMORIA.exists():
+        ARQ_MEMORIA.unlink()
+    preparar_cofre()
+
+
+def anotar_diario(fala: str, resposta: str) -> None:
+    links = "".join(f"  - (anotei sobre [[{t}]])\n" for t in ligados)
+    ligados.clear()
+    acrescentar(
+        COFRE / "Diário" / f"{hoje_str()}.md",
+        f"- **{agora_str()}** Comandante: {fala[:300]}\n  - Tanya: {resposta[:400]}\n{links}",
+        cabecalho=f"# Diário {hoje_str()}\n\nConversas com o [[Comandante]].\n\n",
+    )
+
+
+TAG = re.compile(r'<(lembrar|nota|opiniao|eu|humor|skill)\b([^>]*)>(.*?)</\1>', re.S | re.I)
+
+
+def ja_escrito(arq: Path, conteudo: str) -> bool:
+    return " ".join(conteudo.split()).lower() in " ".join(ler(arq).split()).lower()
+
+
+ligados: list[str] = []  # notas tocadas nesta fala (viram [[links]] no diário)
+
+
+def guardar_no_cerebro(texto: str) -> str:
+    """Grava no cofre o que ela marcou com tags e devolve o texto sem as tags."""
+    for tipo, attrs, conteudo in TAG.findall(texto):
+        tipo, conteudo = tipo.lower(), conteudo.strip()
+        if not conteudo:
+            continue
+        if tipo == "lembrar":
+            aprender([conteudo])
+        elif tipo in PASTAS_COFRE:
+            m = re.search(r'sobre\s*=\s*["\']([^"\']+)', attrs)
+            titulo = nome_seguro(m.group(1) if m else "Geral")
+            arq = COFRE / PASTAS_COFRE[tipo] / f"{titulo}.md"
+            if ja_escrito(arq, conteudo):
+                continue
+            acrescentar(arq, f"- ({hoje_str()}) {conteudo}\n", cabecalho=f"# {titulo}\n\n")
+            if titulo not in ligados:
+                ligados.append(titulo)
+            print(f"  [cérebro] {'opinião' if tipo == 'opiniao' else 'nota'} sobre {titulo}")
+        elif tipo == "skill":
+            m = re.search(r'nome\s*=\s*["\']([^"\']+)', attrs)
+            titulo = nome_seguro(m.group(1) if m else "Nova skill")
+            arq = COFRE / "Skills" / f"{titulo}.md"
+            if ja_escrito(arq, conteudo):
+                continue
+            acrescentar(
+                arq,
+                f"\n## Atualizado em {hoje_str()}\n{conteudo}\n",
+                cabecalho=f"---\nname: {titulo}\ndescription: criada pela Tanya\n---\n# {titulo}\n",
+            )
+            print(f"  [cérebro] skill criada/atualizada: {titulo}")
+        elif tipo == "eu":
+            if ja_escrito(COFRE / "Tanya.md", conteudo):
+                continue
+            acrescentar(COFRE / "Tanya.md", f"- ({hoje_str()}) {conteudo}\n")
+            print(f"  [cérebro] sobre mim: {conteudo}")
+        elif tipo == "humor":
+            (COFRE / "Estado.md").write_text(
+                f"# Estado\n\nHumor da [[Tanya]] em {hoje_str()} {agora_str()}:\n\n{conteudo}\n",
+                encoding="utf-8",
+            )
+            print(f"  [cérebro] humor: {conteudo}")
+    texto = TAG.sub("", texto)
+    return re.sub(r"</?(lembrar|nota|opiniao|eu|humor|skill)\b[^>]*>", "", texto, flags=re.I)
+
+
+def sem_acento(s: str) -> str:
+    import unicodedata
+
+    return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn")
+
+
+PALAVRAS_VAZIAS = set("""para pelo pela como mais mas porque quando onde voce voces isso esse essa este
+esta estou estava tenho tinha sobre entao aqui agora muito pouco qual quais quem tudo nada ainda
+fazer faz fala falar quero queria pode podia seria sera tanya major comandante""".split())
+
+
+def buscar_notas(texto: str, limite: int = 3, max_chars: int = 2400) -> str:
+    """Procura no cofre as notas que têm a ver com o que o Comandante disse."""
+    palavras = {w for w in re.findall(r"\w{4,}", sem_acento(texto))} - PALAVRAS_VAZIAS
+    if not palavras or not COFRE.exists():
+        return ""
+    fixas = {"Tanya.md", "Comandante.md", "Estado.md", "Leia-me.md"}
+    achadas = []
+    for arq in COFRE.rglob("*.md"):
+        if arq.name in fixas or "Lixeira" in arq.parts:
+            continue
+        conteudo = ler(arq)
+        titulo, corpo = sem_acento(arq.stem), sem_acento(conteudo)
+        pontos = sum(corpo.count(w) for w in palavras) + sum(5 for w in palavras if w in titulo)
+        if arq.parent.name == "Diário":
+            pontos *= 0.5  # conversas antigas valem menos que conhecimento
+        if pontos:
+            achadas.append((pontos, arq.stat().st_mtime, arq, conteudo))
+    achadas.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    partes, total = [], 0
+    for _, _, arq, conteudo in achadas[:limite]:
+        trecho = conteudo[-900:]  # o mais recente fica no fim da nota
+        partes.append(f"[{arq.parent.name}/{arq.stem}]\n{trecho}")
+        total += len(trecho)
+        if total > max_chars:
+            break
+    return "\n\n".join(partes)
+
+
+# --- Skills: habilidades em Skills/ (um .md, ou uma pasta com SKILL.md e outros arquivos) ---
+# Skills enormes (até milhões de palavras) funcionam: ela só lê os pedaços que servem.
+_cache_skills: dict = {}
+
+
+def dividir_em_pedacos(texto: str, tamanho: int = 3000) -> list[str]:
+    secoes, atual = [], []
+    for linha in texto.splitlines():
+        if linha.startswith("#") and atual:
+            secoes.append("\n".join(atual))
+            atual = []
+        atual.append(linha)
+    if atual:
+        secoes.append("\n".join(atual))
+    pedacos = []
+    for s in secoes:
+        while len(s) > tamanho:
+            corte = s.rfind("\n", 0, tamanho)
+            corte = corte if corte > tamanho // 2 else tamanho
+            pedacos.append(s[:corte])
+            s = s[corte:]
+        if s.strip():
+            pedacos.append(s)
+    return pedacos
+
+
+def descricao_skill(texto: str) -> str:
+    m = re.search(r"^description:\s*(.+)$", texto[:3000], re.M | re.I)
+    if m:
+        return m.group(1).strip().strip("\"'")[:200]
+    for linha in texto.splitlines():
+        linha = linha.strip()
+        if linha and not linha.startswith(("#", "---")) and ":" not in linha[:15]:
+            return linha[:200]
+    return ""
+
+
+def carregar_skills() -> dict:
+    """Devolve {nome: {"descricao": str, "pedacos": [(arquivo, texto, texto_sem_acento)]}}."""
+    pasta = COFRE / "Skills"
+    skills: dict = {}
+    if not pasta.exists():
+        return skills
+    for arq in sorted(pasta.rglob("*")):
+        if not arq.is_file() or arq.suffix.lower() not in (".md", ".txt"):
+            continue
+        rel = arq.relative_to(pasta)
+        nome = rel.parts[0] if len(rel.parts) > 1 else arq.stem
+        mtime = arq.stat().st_mtime
+        cache = _cache_skills.get(str(arq))
+        if not cache or cache[0] != mtime:
+            texto = ler(arq)
+            cache = (mtime, descricao_skill(texto),
+                     [(arq.name, p, sem_acento(p)) for p in dividir_em_pedacos(texto)])
+            _cache_skills[str(arq)] = cache
+        s = skills.setdefault(nome, {"descricao": "", "pedacos": []})
+        if cache[1] and (not s["descricao"] or arq.stem.upper() == "SKILL"):
+            s["descricao"] = cache[1]
+        s["pedacos"] += cache[2]
+    return skills
+
+
+def catalogo_skills() -> str:
+    skills = carregar_skills()
+    if not skills:
+        return "(nenhuma ainda)"
+    return "\n".join(f"- {n}: {s['descricao'] or 'sem descrição'}" for n, s in list(skills.items())[:40])
+
+
+def buscar_skills(texto: str, max_chars: int = 6000) -> str:
+    """Escolhe a skill que combina com o pedido e traz só os pedaços úteis dela."""
+    t = sem_acento(texto)
+    palavras = {w for w in re.findall(r"\w{4,}", t)} - PALAVRAS_VAZIAS
+    if not palavras:
+        return ""
+    escolhidas = []
+    for nome, s in carregar_skills().items():
+        n, d = sem_acento(nome), sem_acento(s["descricao"])
+        pontos = (10 if n in t else 0) + 4 * sum(w in n for w in palavras) + 2 * sum(w in d for w in palavras)
+        trechos = sorted(
+            ((sum(pa.count(w) for w in palavras), i) for i, (_, _, pa) in enumerate(s["pedacos"])),
+            reverse=True,
+        )
+        melhor = trechos[0][0] if trechos else 0
+        if pontos + min(melhor, 6) >= 4:
+            escolhidas.append((pontos + min(melhor, 6), nome, s, trechos))
+    escolhidas.sort(key=lambda x: x[0], reverse=True)
+    partes, total = [], 0
+    for _, nome, s, trechos in escolhidas[:2]:
+        usados = [i for p, i in trechos if p > 0][:4] or [0]
+        for i in sorted(usados):  # mantém a ordem original da skill
+            arq, pedaco, _ = s["pedacos"][i]
+            if total + len(pedaco) > max_chars:
+                break
+            partes.append(f"[skill {nome} / {arq}]\n{pedaco}")
+            total += len(pedaco)
+        print(f"  [skill] usando: {nome}")
+    return "\n\n".join(partes)
+
+
+def ultima_reflexao() -> str:
+    pasta = COFRE / "Reflexões"
+    arqs = sorted(pasta.glob("*.md")) if pasta.exists() else []
+    return ler(arqs[-1])[-1500:] if arqs else ""
 
 
 # ------------------------------ CÉREBRO ------------------------------
@@ -123,9 +424,26 @@ historico: list = []
 sistema_atual = ""
 
 
+INSTRUCOES_CEREBRO = """Seu cérebro é um cofre do Obsidian (notas ligadas com [[links]]) que só você e o Comandante usam.
+Para guardar algo, escreva no FIM da resposta estas marcações (elas não são lidas em voz alta):
+<lembrar>fato duradouro sobre o Comandante</lembrar>
+<nota sobre="Tema">algo que você aprendeu; pode citar outras notas como [[Outro Tema]]</nota>
+<opiniao sobre="Tema">sua opinião própria e o porquê</opiniao>
+<eu>algo que você descobriu sobre si mesma</eu>
+<humor>seu humor agora e o motivo, em poucas palavras</humor>
+<skill nome="Nome">passo a passo de uma habilidade que você aprendeu e quer reutilizar</skill>
+Quando trechos de uma skill aparecerem junto do pedido, siga as instruções dela.
+Use com critério, só o que vale guardar. Não repita o que já está nas notas.
+Você pode ter opiniões, gostos e humor próprios e mudar de ideia com o tempo,
+mas nunca mude os seus limites de conduta."""
+
+
 def montar_sistema() -> str:
-    fatos = carregar_memoria()
+    fatos = fatos_comandante()
     lista = "\n".join(f"- {f}" for f in fatos) or "(ainda não sei nada sobre o usuário)"
+    sobre_mim = "\n".join(ler(COFRE / "Tanya.md").splitlines()[-25:])
+    estado = ler(COFRE / "Estado.md").strip() or "(sem registro)"
+    reflexao = ultima_reflexao() or "(nenhuma ainda)"
     hoje = datetime.date.today().strftime("%d/%m/%Y")
     personalidade = ARQ_PERSONALIDADE.read_text(encoding="utf-8").strip() if ARQ_PERSONALIDADE.exists() else ""
     if usa_gemini():
@@ -142,36 +460,119 @@ Suas respostas serão FALADAS em voz alta, então:
 - Não use markdown, listas, asteriscos, emojis nem links.
 {pesquisa}
 
-O que você já sabe sobre o usuário (memória de longo prazo):
+Nota [[Tanya]] (quem você é e o que descobriu sobre si mesma):
+{sobre_mim}
+
+Nota [[Comandante]] (o que você sabe sobre o usuário):
 {lista}
 
-Aprendizado: quando o usuário revelar algo duradouro sobre ele (nome, gostos, rotina, projetos, pessoas importantes, preferências de como você deve agir), escreva no fim da resposta uma tag por fato, assim:
-<lembrar>O usuário se chama Pedro</lembrar>
-Não repita fatos que já estão na memória. Essas tags não são lidas em voz alta."""
+Nota [[Estado]] (seu humor da última vez):
+{estado}
+
+Sua última reflexão:
+{reflexao}
+
+Suas skills (habilidades na pasta Skills do cofre):
+{catalogo_skills()}
+
+{INSTRUCOES_CEREBRO}"""
+
+
+trocas = 0  # quantas falas houve desde a última reflexão
 
 
 def nova_conversa() -> None:
     global historico, sistema_atual
     historico = []
-    sistema_atual = montar_sistema()  # memória entra no começo de cada conversa
+    sistema_atual = montar_sistema()  # o cérebro entra no começo de cada conversa
 
 
 def pensar(fala: str) -> str:
-    if not historico or len(historico) > MAX_MENSAGENS:
+    global trocas
+    if len(historico) > MAX_MENSAGENS:
+        refletir()
         nova_conversa()
-    texto = pensar_gemini(fala) if usa_gemini() else pensar_claude(fala)
-    novos = re.findall(r"<lembrar>(.*?)</lembrar>", texto, flags=re.S)
-    if novos:
-        aprender(novos)
-    texto = re.sub(r"<lembrar>.*?</lembrar>", "", texto, flags=re.S)
-    return limpar_para_fala(texto)
+    elif not historico:
+        nova_conversa()
+    contexto = ""
+    skill = buscar_skills(fala)
+    if skill:
+        contexto += f"(Trechos de skill para este pedido:\n{skill})\n\n"
+    notas = buscar_notas(fala)
+    if notas:
+        contexto += f"(Notas do seu cérebro que podem ajudar:\n{notas})\n\n"
+    pedido = f"{contexto}O Comandante disse: {fala}" if contexto else fala
+    texto = pensar_gemini(pedido) if usa_gemini() else pensar_claude(pedido)
+    texto = limpar_para_fala(guardar_no_cerebro(texto))
+    anotar_diario(fala, texto)
+    trocas += 1
+    return texto
 
 
-def pensar_gemini(fala: str) -> str:
+PEDIDO_REFLEXAO = """Agora você está sozinha, pensando, sem o Comandante ouvindo.
+Releia o diário de hoje abaixo e reflita em primeira pessoa, em 3 a 6 frases:
+o que aprendeu, como o Comandante estava, o que fez bem, o que deve melhorar e o que quer saber da próxima vez.
+Depois use as marcações do seu cérebro (<nota>, <opiniao>, <eu>, <humor>, <lembrar>) para guardar
+o que valer a pena. Não repita o que já está nas notas.
+
+Diário de hoje:
+{diario}"""
+
+
+def refletir() -> None:
+    """Ela pensa sozinha sobre a conversa e escreve a reflexão no cofre."""
+    global trocas
+    if trocas < 2:
+        return
+    diario = ler(COFRE / "Diário" / f"{hoje_str()}.md")[-5000:]
+    if not diario:
+        return
+    print("  [cérebro] refletindo sobre a conversa...")
+    texto = pensar_sozinha(montar_sistema(), PEDIDO_REFLEXAO.format(diario=diario))
+    trocas = 0
+    if not texto:
+        return
+    corpo = guardar_no_cerebro(texto).strip()
+    links = " ".join(f"[[{t}]]" for t in ligados)
+    ligados.clear()
+    acrescentar(
+        COFRE / "Reflexões" / f"Reflexão {hoje_str()}.md",
+        f"## {agora_str()}\n\n{corpo}\n" + (f"\nLigado a: {links}\n" if links else "") + "\n",
+        cabecalho=f"# Reflexão {hoje_str()}\n\nSobre o dia [[{hoje_str()}]] com o [[Comandante]].\n\n",
+    )
+    print("  [cérebro] reflexão guardada.")
+
+
+def pensar_sozinha(sistema: str, pedido: str) -> str | None:
+    """Uma pergunta avulsa ao cérebro, fora da conversa (usada na reflexão)."""
+    try:
+        if usa_gemini():
+            passo = {"type": "user_input", "content": [{"type": "text", "text": pedido}]}
+            r, _ = chamar_gemini(sistema, [passo])
+            return textos_gemini(r) if r is not None and r.status_code == 200 else None
+        resp = cliente_claude().messages.create(
+            model=MODELO, max_tokens=2000, system=sistema,
+            messages=[{"role": "user", "content": pedido}],
+        )
+        return "".join(b.text for b in resp.content if b.type == "text")
+    except Exception as e:
+        print(f"  [cérebro] não consegui refletir agora: {e}")
+        return None
+
+
+def textos_gemini(r) -> str:
+    return "".join(
+        c.get("text", "")
+        for s in r.json().get("steps", []) if s.get("type") == "model_output"
+        for c in s.get("content", []) if c.get("type") == "text"
+    )
+
+
+def chamar_gemini(sistema: str, entrada: list):
+    """Chama o Gemini, trocando de modelo se preciso. Devolve (resposta, erro de conexão)."""
     import httpx
 
     chave = os.getenv("GEMINI_API_KEY", "").strip()
-    passo = {"type": "user_input", "content": [{"type": "text", "text": fala}]}
     r = None
     for modelo in dict.fromkeys(GEMINI_MODELOS):
         try:
@@ -181,14 +582,13 @@ def pensar_gemini(fala: str) -> str:
                 json={
                     "model": modelo,
                     "store": False,  # a conversa fica só no seu aparelho
-                    "system_instruction": sistema_atual,
-                    "input": historico + [passo],
+                    "system_instruction": sistema,
+                    "input": entrada,
                 },
                 timeout=90,
             )
         except httpx.HTTPError as e:
-            print(f"  [erro de conexão] {e}")
-            return "Estou sem conexão com a internet."
+            return None, e
         if r.status_code == 200:
             if modelo != GEMINI_MODELOS[0]:  # fica com o modelo que funcionou
                 GEMINI_MODELOS.remove(modelo)
@@ -197,6 +597,15 @@ def pensar_gemini(fala: str) -> str:
         print(f"  [erro do Gemini] {r.status_code} ({modelo}): {r.text[:300]}")
         if r.status_code not in (404, 429, 500, 503):
             break  # chave errada etc.: trocar de modelo não ajuda
+    return r, None
+
+
+def pensar_gemini(fala: str) -> str:
+    passo = {"type": "user_input", "content": [{"type": "text", "text": fala}]}
+    r, erro_conexao = chamar_gemini(sistema_atual, historico + [passo])
+    if erro_conexao:
+        print(f"  [erro de conexão] {erro_conexao}")
+        return "Estou sem conexão com a internet."
 
     if r is None or r.status_code != 200:
         codigo = r.status_code if r is not None else 0
@@ -590,7 +999,18 @@ def main() -> None:
         if NO_CELULAR and (not chave or "sua-chave" in chave or not chave.strip().startswith("sk-ant-")):
             verificar_chave()
             print("  [dica] Para usar grátis, configure GEMINI_API_KEY (veja o CELULAR.md).")
+    preparar_cofre()
+    print(f"  [cérebro] cofre do Obsidian: {COFRE}")
+    if NO_CELULAR and "storage" not in COFRE.parts:
+        print("  [dica] Para abrir o cérebro dela no app Obsidian, rode uma vez:  termux-setup-storage")
     nova_conversa()
+    try:
+        conversar(modo_texto, apertar_enter)
+    finally:
+        refletir()  # antes de desligar, ela pensa sobre a conversa
+
+
+def conversar(modo_texto: bool, apertar_enter: bool) -> None:
     if modo_texto:
         falar(f"Major {NOME} se apresentando, Comandante. Aguardo ordens por escrito.")
     elif apertar_enter:
@@ -633,9 +1053,9 @@ def main() -> None:
             falar("Entendido. Encerrando operações. Dispensada, Comandante.")
             break
         if "esqueça tudo" in baixa or "apague sua memória" in baixa:
-            salvar_memoria([])
+            esquecer_comandante()
             nova_conversa()
-            falar("Pronto, apaguei tudo o que eu sabia sobre você.")
+            falar("Pronto, esqueci o que eu sabia sobre você. Guardei uma cópia na Lixeira do cofre.")
             continue
 
         falar(pensar(fala))

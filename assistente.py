@@ -1,0 +1,368 @@
+"""
+Assistente de voz feminina estilo "Jarvis".
+
+- Cérebro: Claude (na nuvem da Anthropic) + pesquisa na internet.
+- Ouvido: reconhecimento de voz do Google (na nuvem).
+- Voz: Microsoft Edge Neural TTS, voz feminina pt-BR (na nuvem, grátis).
+- Memória: aprende fatos sobre você e guarda em memoria.json.
+
+Uso no PC:
+    python assistente.py           -> modo voz (fale o nome dela para chamar)
+    python assistente.py --texto   -> modo digitado (sem microfone)
+
+Uso no celular Android (Termux + app Termux:API):
+    python assistente.py           -> aperte Enter e fale
+    python assistente.py --continuo -> mãos livres (fale o nome dela para chamar)
+    python assistente.py --texto   -> modo digitado
+"""
+
+import asyncio
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+
+import anthropic
+
+# ------------------------------ CONFIGURAÇÃO ------------------------------
+NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
+# palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
+CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,degurechaff").split(",")]
+
+# Voz expressiva (OpenAI). Usada se a variável OPENAI_API_KEY existir.
+VOZ_OPENAI = os.getenv("ASSISTENTE_VOZ_OPENAI", "marin")  # femininas: marin, coral, nova, shimmer, sage
+VOZ_OPENAI_MODELO = os.getenv("ASSISTENTE_VOZ_MODELO", "gpt-4o-mini-tts-2025-12-15")
+TOM_DE_VOZ = os.getenv("ASSISTENTE_TOM", (
+    "Fale em português do Brasil, com sotaque brasileiro natural. "
+    "Voz de uma garota jovem, mas com postura de oficial militar veterana: firme, seca, "
+    "controlada e bem articulada, ritmo de comando. Leve sarcasmo frio nas ironias, "
+    "um toque de orgulho. Nunca soe fofa nem infantil."
+))
+# Voz grátis de reserva (Microsoft Edge)
+VOZ = os.getenv("ASSISTENTE_VOZ", "pt-BR-FranciscaNeural")
+MODELO = os.getenv("ASSISTENTE_MODELO", "claude-opus-5-5")
+SEGUNDOS_CONVERSA = 40      # depois de chamar, ela escuta sem precisar do nome por X segundos
+MAX_MENSAGENS = 60          # depois disso a conversa recomeça (a memória permanente continua)
+
+NO_CELULAR = "com.termux" in os.environ.get("PREFIX", "")  # rodando no Termux (Android)
+
+PASTA = Path(__file__).resolve().parent
+ARQ_MEMORIA = PASTA / "memoria.json"
+ARQ_PERSONALIDADE = PASTA / "personalidade.txt"  # edite este arquivo para mudar o jeito dela
+
+
+# ------------------------------ MEMÓRIA ------------------------------
+def carregar_memoria() -> list[str]:
+    if ARQ_MEMORIA.exists():
+        try:
+            return json.loads(ARQ_MEMORIA.read_text(encoding="utf-8")).get("fatos", [])
+        except (json.JSONDecodeError, OSError):
+            return []
+    return []
+
+
+def salvar_memoria(fatos: list[str]) -> None:
+    ARQ_MEMORIA.write_text(
+        json.dumps({"fatos": fatos}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def aprender(novos: list[str]) -> None:
+    fatos = carregar_memoria()
+    for f in novos:
+        f = f.strip()
+        if f and f not in fatos:
+            fatos.append(f)
+            print(f"  [memória] aprendi: {f}")
+    salvar_memoria(fatos)
+
+
+# ------------------------------ CÉREBRO (CLAUDE) ------------------------------
+client = anthropic.Anthropic()  # usa ANTHROPIC_API_KEY ou o login do `ant auth login`
+historico: list = []
+sistema_atual = ""
+
+
+def montar_sistema() -> str:
+    fatos = carregar_memoria()
+    lista = "\n".join(f"- {f}" for f in fatos) or "(ainda não sei nada sobre o usuário)"
+    hoje = datetime.date.today().strftime("%d/%m/%Y")
+    personalidade = ARQ_PERSONALIDADE.read_text(encoding="utf-8").strip() if ARQ_PERSONALIDADE.exists() else ""
+    return f"""Você é {NOME}, uma assistente pessoal de voz, feminina, inteligente e espirituosa.
+Fale sempre em português do Brasil. Hoje é {hoje}.
+
+{personalidade}
+
+Suas respostas serão FALADAS em voz alta, então:
+- Seja breve e natural, como numa conversa (1 a 4 frases, a menos que peçam detalhes).
+- Não use markdown, listas, asteriscos, emojis nem links.
+- Use a pesquisa na internet quando a pergunta depender de informação atual (notícias, preços, clima, resultados).
+
+O que você já sabe sobre o usuário (memória de longo prazo):
+{lista}
+
+Aprendizado: quando o usuário revelar algo duradouro sobre ele (nome, gostos, rotina, projetos, pessoas importantes, preferências de como você deve agir), escreva no fim da resposta uma tag por fato, assim:
+<lembrar>O usuário se chama Pedro</lembrar>
+Não repita fatos que já estão na memória. Essas tags não são lidas em voz alta."""
+
+
+def nova_conversa() -> None:
+    global historico, sistema_atual
+    historico = []
+    sistema_atual = montar_sistema()  # memória entra no começo de cada conversa
+
+
+def pensar(fala: str) -> str:
+    if not historico or len(historico) > MAX_MENSAGENS:
+        nova_conversa()
+
+    historico.append({"role": "user", "content": fala})
+    textos: list[str] = []
+    try:
+        for _ in range(5):  # pause_turn: a pesquisa pode pedir para continuar
+            resp = client.beta.messages.create(
+                model=MODELO,
+                max_tokens=4000,
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",  # se o modelo recusar, outro modelo tenta
+                output_config={"effort": "low"},  # rápido, bom para conversa por voz
+                system=sistema_atual,
+                tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 3}],
+                messages=historico,
+            )
+            historico.append({"role": "assistant", "content": resp.content})
+            textos += [b.text for b in resp.content if b.type == "text"]
+            if resp.stop_reason != "pause_turn":
+                break
+    except anthropic.AuthenticationError:
+        historico.pop()
+        return "Não consegui entrar no meu cérebro. Confira a chave da API ou rode ant auth login."
+    except anthropic.RateLimitError:
+        historico.pop()
+        return "Estou recebendo pedidos demais agora. Tenta de novo em um minutinho."
+    except anthropic.APIConnectionError:
+        historico.pop()
+        return "Estou sem conexão com a internet."
+    except anthropic.APIStatusError as e:
+        historico.pop()
+        print(f"  [erro da API] {e.status_code}: {e.message}")
+        return "Tive um problema no servidor. Tenta de novo."
+
+    if resp.stop_reason == "refusal":
+        nova_conversa()
+        return "Desculpa, com isso eu não posso ajudar."
+
+    texto = "".join(textos)
+    novos = re.findall(r"<lembrar>(.*?)</lembrar>", texto, flags=re.S)
+    if novos:
+        aprender(novos)
+    texto = re.sub(r"<lembrar>.*?</lembrar>", "", texto, flags=re.S)
+    return limpar_para_fala(texto)
+
+
+def limpar_para_fala(texto: str) -> str:
+    texto = re.sub(r"https?://\S+", "", texto)
+    texto = re.sub(r"[*#_`>|]", "", texto)
+    return re.sub(r"\s+", " ", texto).strip()
+
+
+# ------------------------------ VOZ (FALAR) ------------------------------
+_mixer_pronto = False
+
+
+def falar(texto: str) -> None:
+    print(f"{NOME}: {texto}")
+    if not texto:
+        return
+    if NO_CELULAR:
+        falar_celular(texto)
+    else:
+        falar_pc(texto)
+
+
+_aviso_openai = False
+
+
+def gerar_audio(texto: str, arq: Path) -> bool:
+    """Gera o MP3 da fala. 1º: voz expressiva da OpenAI (se houver chave). 2º: voz Francisca."""
+    global _aviso_openai
+    chave = os.getenv("OPENAI_API_KEY")
+    if chave:
+        try:
+            import httpx  # já vem junto com o pacote anthropic
+
+            r = httpx.post(
+                "https://api.openai.com/v1/audio/speech",
+                headers={"Authorization": f"Bearer {chave}"},
+                json={
+                    "model": VOZ_OPENAI_MODELO,
+                    "voice": VOZ_OPENAI,
+                    "input": texto[:4000],
+                    "instructions": TOM_DE_VOZ,
+                    "response_format": "mp3",
+                },
+                timeout=60,
+            )
+            r.raise_for_status()
+            arq.write_bytes(r.content)
+            return True
+        except Exception as e:
+            if not _aviso_openai:
+                print(f"  [voz OpenAI falhou, usando a Francisca] {e}")
+                _aviso_openai = True
+    try:
+        import edge_tts
+
+        asyncio.run(edge_tts.Communicate(texto, VOZ, rate="+8%").save(str(arq)))
+        return True
+    except Exception as e:
+        print(f"  [voz Francisca indisponível] {e}")
+        return False
+
+
+def falar_celular(texto: str) -> None:
+    # Voz da OpenAI ou Francisca se o mpv estiver instalado; senão, a voz do Android.
+    arq = Path(tempfile.gettempdir()) / "assistente_fala.mp3"
+    if shutil.which("mpv") and gerar_audio(texto, arq):
+        subprocess.run(["mpv", "--no-video", "--really-quiet", str(arq)])
+        arq.unlink(missing_ok=True)
+        return
+    subprocess.run(["termux-tts-speak", "-l", "pt", "-n", "BR", "-r", "1.1", texto])
+
+
+def falar_pc(texto: str) -> None:
+    global _mixer_pronto
+    import pygame
+
+    if not _mixer_pronto:
+        pygame.mixer.init()
+        _mixer_pronto = True
+
+    arq = Path(tempfile.gettempdir()) / f"assistente_{int(time.time() * 1000)}.mp3"
+    try:
+        if not gerar_audio(texto, arq):
+            return
+        pygame.mixer.music.load(str(arq))
+        pygame.mixer.music.play()
+        while pygame.mixer.music.get_busy():
+            time.sleep(0.05)
+        pygame.mixer.music.unload()
+    except Exception as e:  # sem internet ou sem áudio: pelo menos o texto aparece
+        print(f"  [voz indisponível] {e}")
+    finally:
+        arq.unlink(missing_ok=True)
+
+
+# ------------------------------ OUVIDO (ESCUTAR) ------------------------------
+_rec = None
+_mic = None
+
+
+def ouvir() -> str:
+    if NO_CELULAR:
+        # Usa o reconhecimento de voz do próprio Android (app Termux:API).
+        try:
+            r = subprocess.run(
+                ["termux-speech-to-text"], capture_output=True, text=True, timeout=30
+            )
+        except subprocess.TimeoutExpired:
+            return ""
+        linhas = [l.strip() for l in r.stdout.splitlines() if l.strip()]
+        return linhas[-1] if linhas else ""
+    return ouvir_pc()
+
+
+def ouvir_pc() -> str:
+    global _rec, _mic
+    import speech_recognition as sr
+
+    if _rec is None:
+        _rec, _mic = sr.Recognizer(), sr.Microphone()
+        _rec.pause_threshold = 0.8
+        with _mic as fonte:
+            print("  [calibrando o microfone, fique em silêncio...]")
+            _rec.adjust_for_ambient_noise(fonte, duration=1)
+
+    with _mic as fonte:
+        try:
+            audio = _rec.listen(fonte, timeout=10, phrase_time_limit=20)
+        except sr.WaitTimeoutError:
+            return ""
+    try:
+        return _rec.recognize_google(audio, language="pt-BR")
+    except sr.UnknownValueError:
+        return ""
+    except sr.RequestError as e:
+        print(f"  [reconhecimento de voz indisponível] {e}")
+        return ""
+
+
+# ------------------------------ LOOP PRINCIPAL ------------------------------
+DESPEDIDAS = ("desligar", "pode desligar", "tchau", "até logo", "encerrar")
+
+
+def main() -> None:
+    modo_texto = "--texto" in sys.argv
+    apertar_enter = NO_CELULAR and "--continuo" not in sys.argv and not modo_texto
+    nova_conversa()
+    if modo_texto:
+        falar(f"Major {NOME} se apresentando, Comandante. Aguardo ordens por escrito.")
+    elif apertar_enter:
+        falar(f"Major {NOME} se apresentando, Comandante. Aperte Enter e dê a ordem.")
+    else:
+        falar(f"Major {NOME} se apresentando, Comandante. Chame Tanya e dê a ordem.")
+
+    ativa_ate = 0.0
+    while True:
+        try:
+            if modo_texto:
+                fala = input("Você: ").strip()
+            else:
+                if apertar_enter:
+                    input("[Enter para falar] ")
+                fala = ouvir()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if not fala:
+            continue
+        if not modo_texto:
+            print(f"Você: {fala}")
+
+        baixa = fala.lower()
+        if not modo_texto and not apertar_enter:
+            chamou = any(p in baixa for p in CHAMADAS)
+            if not chamou and time.time() > ativa_ate:
+                continue  # não falaram com ela
+            if chamou:
+                resto = fala
+                for p in CHAMADAS + ["major", "majora"]:
+                    resto = re.sub(re.escape(p), "", resto, flags=re.I)
+                resto = resto.strip(" ,.!?")
+                if not resto:
+                    falar("Às ordens, Comandante.")
+                    ativa_ate = time.time() + SEGUNDOS_CONVERSA
+                    continue
+
+        if len(baixa) < 40 and any(p in baixa for p in DESPEDIDAS):
+            falar("Entendido. Encerrando operações. Dispensada, Comandante.")
+            break
+        if "esqueça tudo" in baixa or "apague sua memória" in baixa:
+            salvar_memoria([])
+            nova_conversa()
+            falar("Pronto, apaguei tudo o que eu sabia sobre você.")
+            continue
+
+        falar(pensar(fala))
+        ativa_ate = time.time() + SEGUNDOS_CONVERSA
+
+
+if __name__ == "__main__":
+    main()

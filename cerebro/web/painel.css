@@ -1,0 +1,24 @@
+:root { color-scheme: light dark; --borda: #8884; --suave: #8881; --destaque: #3b6ea8; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }  /* sem isto o formulário de entrada não some */
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 0 auto; padding: 1rem; }
+header { display: flex; justify-content: space-between; align-items: center; }
+h1 { letter-spacing: .2em; font-size: 1.4rem; }
+h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+nav { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+button, input, select, textarea { font: inherit; padding: .4rem .7rem; border: 1px solid var(--borda); border-radius: .4rem; background: var(--suave); color: inherit; }
+button { cursor: pointer; }
+nav button[aria-current] { background: var(--destaque); color: #fff; }
+button.perigo { border-color: #b33; color: #d44; }
+textarea { width: 100%; min-height: 5rem; }
+form#entrada { display: grid; gap: .8rem; max-width: 20rem; }
+form#entrada input { width: 100%; }
+.cartoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .6rem; }
+.cartao, .item { border: 1px solid var(--borda); border-radius: .6rem; padding: .8rem; }
+.cartao strong { display: block; font-size: 1.8rem; }
+.item { margin-bottom: .6rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.meta { opacity: .65; font-size: .85rem; }
+.acoes { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
+.linha { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .8rem; }
+#aviso:empty { display: none; }
+#aviso { border-left: 4px solid var(--destaque); padding: .4rem .8rem; background: var(--suave); }

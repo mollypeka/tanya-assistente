@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CÉREBRO</title>
+<link rel="stylesheet" href="/painel.css">
+</head>
+<body>
+<header>
+  <h1>CÉREBRO</h1>
+  <button id="sair" type="button" hidden>Sair</button>
+</header>
+<p id="aviso" role="status"></p>
+<form id="entrada" autocomplete="on" hidden>
+  <label>Nome <input name="nome" autocomplete="username" required></label>
+  <label>Senha <input name="senha" type="password" autocomplete="current-password" required></label>
+  <button>Entrar</button>
+</form>
+<nav id="abas" hidden></nav>
+<main id="conteudo"></main>
+<script src="/painel.js"></script>
+</body>
+</html>

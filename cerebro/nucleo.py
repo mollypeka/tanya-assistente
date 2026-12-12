@@ -16,6 +16,8 @@ from .claude import FalhaClaude, novo_cliente
 log = logging.getLogger("tanya.cerebro")
 
 MODELO = os.getenv("TANYA_MODELO_CONVERSA", "claude-opus-5-5")
+# os que o usuário pode escolher no painel
+MODELOS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
 HORAS_MESMA_CONVERSA = 6
 PERSONALIDADE = Path(os.getenv("TANYA_PERSONALIDADE",
                                Path(__file__).resolve().parents[1] / "personalidade.txt"))
@@ -48,17 +50,20 @@ class ModeloClaude:
         self.modelo = modelo
         self.pesquisa = os.getenv("TANYA_PESQUISA_WEB", "1") != "0" if pesquisa is None else pesquisa
 
-    def __call__(self, sistema_: str, mensagens: list[dict]) -> str:
+    def __call__(self, sistema_: str, mensagens: list[dict], modelo: str | None = None) -> str:
         import anthropic
 
         mensagens, textos = list(mensagens), []
         extras = {"tools": [{"type": "web_search_20260318", "name": "web_search", "max_uses": 3}]} \
             if self.pesquisa else {}
+        modelo = modelo or self.modelo
+        # o Haiku não tem troca automática de modelo quando recusa
+        troca = {} if modelo.startswith("claude-haiku") else \
+            {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         try:
             for _ in range(4):  # pause_turn: a pesquisa pode pedir para continuar
                 r = self.cliente.beta.messages.create(
-                    model=self.modelo, max_tokens=16000,
-                    betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                    model=modelo, max_tokens=16000, **troca,
                     output_config={"effort": "low"},  # conversa por voz pede resposta rápida
                     system=sistema_, messages=mensagens, **extras)
                 textos += [b.text for b in r.content if b.type == "text"]
@@ -105,6 +110,9 @@ def responder(usuario_id, fala: str, servicos: Servicos, url: str | None = None,
     """Lança orcamento.LimiteAtingido ou FalhaClaude; nesses casos nada é gravado."""
     with db.como_usuario(usuario_id, url) as conn:
         cid = conversa_atual(conn, conversa_id, dispositivo)
+        cfg = conn.execute("select guardar_memorias, modelo_conversa from configuracoes").fetchone()
+    guardar = cfg["guardar_memorias"] if cfg else True
+    escolhido = {"modelo": cfg["modelo_conversa"]} if cfg and cfg["modelo_conversa"] else {}
     ctx = contexto.montar_para(usuario_id, cid, fala, servicos.gerador, url)
 
     mensagens = [{"role": "user" if m["papel"] == "usuario" else "assistant", "content": m["conteudo"]}
@@ -117,18 +125,23 @@ def responder(usuario_id, fala: str, servicos: Servicos, url: str | None = None,
         {"type": "text", "text": fala}]})
 
     orcamento.reservar(usuario_id, "conversa", "resposta", url)
-    resposta = servicos.modelo(sistema(), mensagens)
+    resposta = servicos.modelo(sistema(), mensagens, **escolhido)
 
-    with db.como_usuario(usuario_id, url) as conn:
-        mid = curto_prazo.adicionar(conn, cid, "usuario", fala)
-        curto_prazo.adicionar(conn, cid, "assistente", resposta)
-    return {"resposta": resposta, "conversa_id": cid, "mensagem_id": mid, "fontes": ctx["fontes"],
+    mid = None
+    if guardar:
+        with db.como_usuario(usuario_id, url) as conn:
+            mid = curto_prazo.adicionar(conn, cid, "usuario", fala)
+            curto_prazo.adicionar(conn, cid, "assistente", resposta)
+    return {"resposta": resposta, "conversa_id": cid, "mensagem_id": mid, "guardou": guardar,
+            "fontes": ctx["fontes"],
             "busca_por_significado": ctx["busca_por_significado"]}
 
 
 def depois_de_responder(usuario_id, fala: str, r: dict, servicos: Servicos,
                         url: str | None = None) -> None:
     """Trabalho que não pode atrasar a fala. Uma falha não impede os outros passos."""
+    if not r["guardou"]:  # conversa sem registro: nada a aprender
+        return
     cid = r["conversa_id"]
     passos = []
     if servicos.extrator:

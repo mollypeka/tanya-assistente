@@ -131,6 +131,18 @@ Se a ElevenLabs falhar, a Tanya avisa antes de usar outra voz.
 `ASSISTENTE_LIMIAR_VOZ` ajusta a sensibilidade). Com a voz do Android, a interrupção pode
 não cortar o som. O áudio chega em streaming, mas a resposta do modelo ainda é esperada inteira.
 
+## Painel CÉREBRO (etapa 10)
+Com o servidor ligado (`python -m cerebro migrar` e depois `python -m cerebro servir`), abra
+http://127.0.0.1:8765/ e entre com a sua conta.
+
+Visão geral, memórias (pesquisar, editar, apagar), conhecimento e ensino com aprovação,
+experiências, correções e preferências, reflexões, sugestões e execuções, documentos e
+configurações (aprendizado, gravação das conversas, manutenção, limites, modelo das respostas,
+exportar e apagar). Apagar tudo ou a conta pede a senha. "Apagar meus dados" mantém o
+registro de pedidos pagos, para o limite diário não zerar.
+
+A exportação não inclui os vetores de busca (são gerados de novo com `indexar`).
+
 ## Instalar e testar (PowerShell, Python 3.12)
 ```powershell
 py -3.12 -m venv .venv

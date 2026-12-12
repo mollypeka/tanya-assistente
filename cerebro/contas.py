@@ -44,6 +44,12 @@ def entrar(nome: str, senha: str, dias: int = 30, url: str | None = None) -> str
         return token
 
 
+def conferir_senha(usuario_id, senha: str, url: str | None = None) -> bool:
+    with conectar(url) as conn:
+        u = conn.execute("select sal, senha_hash from usuarios where id = %s", (usuario_id,)).fetchone()
+    return bool(u) and hmac.compare_digest(_hash_senha(senha, u["sal"]), u["senha_hash"])
+
+
 def usuario_do_token(token: str, url: str | None = None) -> UUID | None:
     with conectar(url) as conn:
         r = conn.execute(

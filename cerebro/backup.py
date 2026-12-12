@@ -33,8 +33,9 @@ def fazer(destino: Path, url: str | None = None) -> None:
 def restaurar(origem: Path, url: str) -> None:
     """Restaura em um banco VAZIO."""
     with conectar(url) as conn:  # papéis não vão no dump
-        conn.execute(
-            "do $$ begin create role tanya_app nologin; "
-            "exception when duplicate_object then null; end $$"
-        )
+        for papel in ("tanya_app", "tanya_api"):
+            conn.execute(
+                f"do $$ begin create role {papel} nologin; "
+                "exception when duplicate_object then null; end $$"
+            )
     _rodar("pg_restore", url, "--exit-on-error", "--single-transaction", str(origem))

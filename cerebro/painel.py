@@ -30,6 +30,7 @@ LISTAS = {
     "documentos": "select id, nome, tipo, estado, criado_em from documentos order by criado_em desc",
     "ensinos": "select id, texto, proposta, criado_em from ensinos where estado = 'pendente' "
                "order by criado_em desc",
+    "auditoria": "select acao, ip, criado_em from auditoria order by criado_em desc",
     "execucoes": "select id, tarefa, iniciada_em, terminada_em, resultado, erro from execucoes "
                  "order by iniciada_em desc",
 }
@@ -49,7 +50,7 @@ CONTEUDO = ("documentos", "conhecimentos", "memorias", "experiencias", "conceito
 EXPORTAR = ("configuracoes", "sessoes", "conversas", "mensagens", "memorias", "memoria_relacoes",
             "experiencias", "documentos", "trechos", "conhecimentos", "conceitos",
             "conceito_relacoes", "conhecimento_conceitos", "correcoes", "preferencias", "reflexoes",
-            "ensinos", "historico", "uso_api", "execucoes", "recomendacoes")
+            "ensinos", "historico", "uso_api", "execucoes", "recomendacoes", "auditoria")
 
 
 class Invalido(ValueError):

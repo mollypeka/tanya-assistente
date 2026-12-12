@@ -50,6 +50,35 @@ def conferir_senha(usuario_id, senha: str, url: str | None = None) -> bool:
     return bool(u) and hmac.compare_digest(_hash_senha(senha, u["sal"]), u["senha_hash"])
 
 
+def criar_acesso_servidor(senha: str, url: str | None = None) -> None:
+    """Login do banco para o servidor: não é dono das tabelas nem ignora o isolamento."""
+    from psycopg import sql
+
+    if len(senha) < TAMANHO_MINIMO_SENHA:
+        raise ValueError(f"A senha precisa de pelo menos {TAMANHO_MINIMO_SENHA} caracteres.")
+    with conectar(url) as conn:
+        # vai já cifrada: a senha em claro não aparece nos registros do banco
+        cifrada = conn.pgconn.encrypt_password(senha.encode(), b"tanya_servidor", b"scram-sha-256")
+        existe = conn.execute("select 1 from pg_roles where rolname = 'tanya_servidor'").fetchone()
+        conn.execute(sql.SQL("{} role tanya_servidor login password {}").format(
+            sql.SQL("alter" if existe else "create"), sql.Literal(cifrada.decode())))
+        conn.execute("grant tanya_app, tanya_api to tanya_servidor")
+
+
+def acesso_amplo(url: str | None = None) -> bool:
+    """True se o programa está ligado ao banco com um login que ignora o isolamento."""
+    with conectar(url) as conn:
+        return conn.execute(
+            "select rolsuper or rolbypassrls or rolcreaterole as amplo from pg_roles "
+            "where rolname = current_user").fetchone()["amplo"]
+
+
+def auditar(usuario_id, acao: str, ip: str | None = None, url: str | None = None) -> None:
+    with conectar(url) as conn:
+        conn.execute("insert into auditoria (usuario_id, acao, ip) values (%s, %s, %s)",
+                     (usuario_id, acao, ip))
+
+
 def usuario_do_token(token: str, url: str | None = None) -> UUID | None:
     with conectar(url) as conn:
         r = conn.execute(

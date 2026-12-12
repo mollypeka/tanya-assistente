@@ -23,6 +23,7 @@ def main() -> None:
     sub = p.add_subparsers(dest="comando", required=True)
     sub.add_parser("migrar", help="cria ou atualiza as tabelas")
     sub.add_parser("criar-usuario").add_argument("nome")
+    sub.add_parser("acesso-servidor", help="cria o login limitado que o servidor usa no banco")
     imp = sub.add_parser("importar", help="copia um cofre do Obsidian para uma conta")
     imp.add_argument("nome")
     imp.add_argument("cofre", type=Path)
@@ -46,6 +47,12 @@ def main() -> None:
             raise SystemExit("As senhas não conferem.")
         contas.criar_usuario(a.nome, senha)
         print("Conta criada.")
+    elif a.comando == "acesso-servidor":
+        senha = getpass.getpass("Senha do login tanya_servidor: ")
+        if senha != getpass.getpass("Repita a senha: "):
+            raise SystemExit("As senhas não conferem.")
+        contas.criar_acesso_servidor(senha)
+        print("Pronto. Para servir, use TANYA_BANCO_URL com o usuário tanya_servidor e essa senha.")
     elif a.comando == "importar":
         def importar(uid):
             with db.como_usuario(uid) as conn:

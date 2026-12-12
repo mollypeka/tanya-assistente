@@ -218,6 +218,7 @@ const ABAS = {
       await api(rota, { senha: senha.value });
       await depois();
     }, "perigo");
+    const atividade = await lista("auditoria", (a) => item(a.acao.replaceAll("_", " "), `${data(a.criado_em)} · ${a.ip || ""}`));
     return [...campos,
     el("h2", { textContent: "Seus dados" }),
     botao("Exportar tudo (JSON)", async () => {
@@ -229,7 +230,8 @@ const ABAS = {
     el("h2", { textContent: "Apagar" }),
     el("div", { className: "linha" }, senha,
       apagarTudo("/api/apagar-dados", "Apagar todos os meus dados", async () => { await mostrar(); avisar("Dados apagados."); }),
-      apagarTudo("/api/apagar-conta", "Apagar minha conta", async () => { encerrar(); avisar("Conta apagada."); }))];
+      apagarTudo("/api/apagar-conta", "Apagar minha conta", async () => { encerrar(); avisar("Conta apagada."); })),
+    el("h2", { textContent: "Atividade da conta" }), ...atividade];
   },
 };
 

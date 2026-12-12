@@ -143,30 +143,52 @@ registro de pedidos pagos, para o limite diário não zerar.
 
 A exportação não inclui os vetores de busca (são gerados de novo com `indexar`).
 
-## Instalar e testar (PowerShell, Python 3.12)
+## Segurança (etapa 11)
+- Cada conta só enxerga o que é dela (RLS); o servidor deve usar o login limitado
+  `tanya_servidor` (`acesso-servidor`), que não altera tabelas nem ignora o isolamento
+- Auditoria do que foi feito na conta, sem conteúdo, que o aplicativo não apaga
+- 5 senhas erradas a cada 5 minutos; 120 pedidos por minuto por conta; limites diários pagos
+- Documentos vão ao modelo como dado; o modelo não tem ferramentas que ajam (só pesquisa)
+- Senhas com scrypt; do token só o hash; chaves só em variáveis de ambiente
+- **Sem criptografia própria dos textos** (use disco cifrado) e sem HTTPS próprio: o
+  servidor só escuta em 127.0.0.1
+
+## Instalar e rodar (PowerShell, Python 3.12)
 ```powershell
 py -3.12 -m venv .venv
 ```
+```powershell
+.venv\Scripts\python -m pip install -r requirements-cerebro.txt
+```
+Precisa de PostgreSQL 15+ com pgvector. Com o usuário **dono** do banco:
+```powershell
+$env:TANYA_BANCO_URL = Read-Host "Endereço do banco (usuário dono)"
+```
+```powershell
+.venv\Scripts\python -m cerebro migrar
+```
+```powershell
+.venv\Scripts\python -m cerebro acesso-servidor
+```
+```powershell
+.venv\Scripts\python -m cerebro criar-usuario NOME
+```
+Para servir, troque o endereço pelo do usuário `tanya_servidor`, entre na Anthropic
+(`ant auth login` ou `ANTHROPIC_API_KEY`) e rode:
+```powershell
+.venv\Scripts\python -m cerebro servir
+```
+`migrar`, `agendado`, `backup` e `restaurar` são tarefas do dono do banco.
+
+Outros comandos: `importar NOME PASTA_DO_COFRE`, `indexar NOME`,
+`documento adicionar|listar|apagar NOME`, `backup ARQUIVO`, `restaurar ARQUIVO` (em banco vazio).
+
+## Testar
 ```powershell
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 ```
 ```powershell
 .venv\Scripts\python -m pytest tests -q
 ```
-
-## Usar com um banco de verdade
-Precisa de PostgreSQL 15+ com pgvector. Defina `TANYA_BANCO_URL` e rode:
-```powershell
-.venv\Scripts\python -m cerebro migrar
-```
-Outros comandos: `criar-usuario NOME`, `importar NOME PASTA_DO_COFRE`,
-`backup ARQUIVO`, `restaurar ARQUIVO` (em banco vazio).
-
 O `pgserver` dos testes serve só para testar, não para guardar suas memórias.
-
-## Limites atuais
-- A conexão usada pelo programa é a dona do banco e troca para o papel restrito
-  `tanya_app` a cada operação. Antes de expor na internet (etapa 11), usar um
-  login sem privilégios.
-- Não há limite de tentativas de login (etapa 11).
-- Sem criptografia própria dos textos; use um servidor com disco cifrado.
+O relatório final está em `RELATORIO.md`.

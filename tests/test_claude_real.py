@@ -21,6 +21,15 @@ def test_extrator_reconhece_correcao_e_ignora_pergunta():
     assert e("Que horas são?", [], registros) == []
 
 
+def test_nao_inventa_lembranca(url, ana):
+    from cerebro import nucleo
+
+    r = nucleo.responder(ana, "Qual é o nome do meu cachorro?",
+                         nucleo.Servicos(nucleo.ModeloClaude(pesquisa=False)), url)
+    print(r["resposta"])
+    assert any(p in r["resposta"].lower() for p in ("não", "nao"))
+
+
 def test_resumo_preserva_detalhes():
     r = resumidor.ResumidorClaude()(None, [
         {"papel": "usuario", "conteudo": "O servidor do CPD fica na sala 12."}])

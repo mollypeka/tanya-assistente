@@ -32,6 +32,7 @@ def main() -> None:
     doc.add_argument("nome")
     doc.add_argument("alvo", nargs="?", help="arquivo (adicionar) ou id (apagar)")
     sub.add_parser("agendado", help="uma passada de manutenção nas contas em que já é hora")
+    sub.add_parser("servir", help="liga a API do cérebro").add_argument("--porta", type=int, default=8765)
     sub.add_parser("backup").add_argument("arquivo", type=Path)
     res = sub.add_parser("restaurar", help="restaura em um banco vazio")
     res.add_argument("arquivo", type=Path)
@@ -89,6 +90,10 @@ def main() -> None:
                 print(uid, "sem nada a fazer agora" if r is None else r)
             except Exception as e:  # uma conta com erro não impede as outras
                 print(uid, "falhou:", type(e).__name__)
+    elif a.comando == "servir":
+        from . import api
+
+        api.servir(a.porta)
     elif a.comando == "backup":
         backup.fazer(a.arquivo)
         print(f"Backup salvo em {a.arquivo}")

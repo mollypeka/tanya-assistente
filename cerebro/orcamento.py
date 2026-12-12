@@ -2,7 +2,7 @@
 
 from . import db
 
-PADRAO = {"claude": 50, "voyage": 500}
+PADRAO = {"claude": 200, "voyage": 500, "conversa": 200}
 
 
 class LimiteAtingido(Exception):
@@ -10,7 +10,7 @@ class LimiteAtingido(Exception):
 
 
 def limite(conn, servico: str) -> int:
-    r = conn.execute("select limite_claude_dia, limite_voyage_dia from configuracoes").fetchone()
+    r = conn.execute("select * from configuracoes").fetchone()
     return r[f"limite_{servico}_dia"] if r else PADRAO[servico]
 
 

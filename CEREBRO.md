@@ -1,7 +1,7 @@
 # Cérebro da Tanya
 
-Banco de dados das memórias. **A Tanya (`assistente.py`) ainda não usa este banco**:
-a ligação entre os dois é feita nas etapas seguintes.
+Banco de dados das memórias e o servidor que pensa com ele. A Tanya (`assistente.py`) só usa
+o cérebro quando `TANYA_CEREBRO_URL` está definida; sem isso, funciona como antes (Obsidian).
 
 ## O que há (etapa 2)
 - Tabelas com migrações versionadas em `cerebro/migrations/`
@@ -76,6 +76,37 @@ Também há `documento listar NOME` e `documento apagar NOME ID`.
 Faz uma passada nas contas em que já é hora e termina. O agendamento em si (Agendador de
 Tarefas ou cron) você configura no servidor; nenhum foi criado. A reflexão e os resumos
 serão disparados pela conversa na etapa 8.
+
+## O que há (etapa 8)
+- `nucleo.py`: monta o contexto, pergunta ao Claude (`claude-opus-5-5`, com pesquisa na
+  internet), grava a conversa e, em segundo plano, aprende, resume, reflete e indexa
+- `api.py`: `/entrar`, `/conversar` e `/saude`
+- Limite próprio de 200 respostas por dia; o do trabalho em segundo plano passou a 200
+- **Ainda não testado com o Claude de verdade**
+
+### Ligar
+No servidor, com `TANYA_BANCO_URL` e a credencial da Anthropic definidas:
+```powershell
+.venv\Scripts\python -m cerebro migrar
+```
+```powershell
+.venv\Scripts\python -m cerebro criar-usuario NOME
+```
+```powershell
+.venv\Scripts\python -m cerebro servir
+```
+No mesmo computador da Tanya:
+```powershell
+$env:TANYA_CEREBRO_URL = "http://127.0.0.1:8765"
+```
+```powershell
+python assistente.py --entrar
+```
+Depois use a Tanya como sempre. **No celular** é preciso um endereço `https://` (o servidor
+só escuta no próprio computador; o HTTPS na frente ainda não foi montado).
+
+No modo cérebro, o cofre do Obsidian não é lido nem escrito (traga-o com `importar`), e as
+"skills" do cofre não são usadas.
 
 ## Instalar e testar (PowerShell, Python 3.12)
 ```powershell

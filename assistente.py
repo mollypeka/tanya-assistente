@@ -72,6 +72,75 @@ ARQ_PERSONALIDADE = PASTA / "personalidade.txt"  # edite este arquivo para mudar
 DORA_PASTA = PASTA / "dora"
 
 
+# ------------------------------ CÉREBRO NO SERVIDOR (opcional) ------------------------------
+# Com TANYA_CEREBRO_URL definida, quem pensa e lembra é o servidor do cérebro (CEREBRO.md).
+# Sem ela, tudo funciona como antes, com o cofre do Obsidian.
+ARQ_TOKEN = PASTA / ".cerebro-token"
+_conversa_id = None
+
+
+def url_cerebro() -> str:
+    return os.getenv("TANYA_CEREBRO_URL", "").strip().rstrip("/")
+
+
+def _chamar_cerebro(caminho: str, corpo: dict, token: str = "") -> dict:
+    import urllib.parse
+    import urllib.request
+
+    url = url_cerebro()
+    partes = urllib.parse.urlsplit(url)
+    local = partes.hostname in ("127.0.0.1", "localhost", "::1")
+    if partes.scheme != "https" and not (partes.scheme == "http" and local):
+        raise ValueError("TANYA_CEREBRO_URL precisa usar https (http só neste próprio aparelho).")
+    cabecalhos = {"Content-Type": "application/json"}
+    if token:
+        cabecalhos["Authorization"] = f"Bearer {token}"
+    pedido = urllib.request.Request(url + caminho, json.dumps(corpo).encode(), cabecalhos)
+    with urllib.request.urlopen(pedido, timeout=120) as r:
+        return json.loads(r.read())
+
+
+def entrar_no_cerebro() -> None:
+    """python assistente.py --entrar : guarda o acesso neste aparelho (vale 30 dias)."""
+    import getpass
+
+    nome = input("Nome: ").strip()
+    try:
+        token = _chamar_cerebro("/entrar", {"nome": nome, "senha": getpass.getpass("Senha: ")})["token"]
+    except Exception as e:
+        print(f"Não consegui entrar: {e}")
+        return
+    ARQ_TOKEN.touch(mode=0o600, exist_ok=True)
+    ARQ_TOKEN.write_text(token, encoding="utf-8")
+    print("Pronto. Este aparelho está ligado ao cérebro.")
+
+
+def pensar_cerebro(fala: str) -> str:
+    import urllib.error
+
+    global _conversa_id
+    token = ler(ARQ_TOKEN).strip()
+    if not token:
+        return "Este aparelho ainda não entrou no meu cérebro. Rode o comando com entrar."
+    corpo = {"fala": fala[:4000], "dispositivo": "celular" if NO_CELULAR else "computador"}
+    if _conversa_id:
+        corpo["conversa_id"] = _conversa_id
+    try:
+        r = _chamar_cerebro("/conversar", corpo, token)
+    except urllib.error.HTTPError as e:
+        print(f"  [cérebro] erro {e.code}")
+        return {401: "Meu acesso ao cérebro venceu. Rode o comando com entrar.",
+                429: "Atingimos o limite de hoje, Comandante."}.get(
+            e.code, "Meu cérebro teve um problema. Tente de novo.")
+    except Exception as e:  # sem rede, endereço errado...
+        print(f"  [cérebro] {e}")
+        return "Não consegui falar com o meu cérebro."
+    _conversa_id = r["conversa_id"]
+    if r.get("fontes"):
+        print(f"  [documentos] {', '.join(r['fontes'])}")
+    return limpar_para_fala(r["resposta"])
+
+
 # ------------------------------ CÉREBRO NO OBSIDIAN ------------------------------
 # A memória dela é um cofre do Obsidian: notas em Markdown ligadas com [[links]].
 # No celular fica em Armazenamento interno/Obsidian/Tanya (abra no app Obsidian).
@@ -603,6 +672,8 @@ def cerebros() -> list:
 
 def pensar(fala: str) -> str:
     global trocas
+    if url_cerebro():
+        return pensar_cerebro(fala)
     if max(len(historico), len(historico_compat)) > MAX_MENSAGENS:
         refletir()
         nova_conversa()
@@ -760,9 +831,13 @@ def pensar_gemini(fala: str) -> str:
 
 
 def pensar_claude(fala: str) -> str:
-    import anthropic
+    try:
+        import anthropic
 
-    client = cliente_claude()
+        client = cliente_claude()
+    except ImportError:  # o instalador do celular não traz a biblioteca
+        print("  [erro] biblioteca 'anthropic' não instalada: pip install anthropic")
+        return "Meu cérebro Claude não está instalado neste aparelho. Veja a mensagem na tela."
     historico.append({"role": "user", "content": fala})
     textos: list[str] = []
     try:
@@ -1115,9 +1190,14 @@ def main() -> None:
     if "--testar-voz" in sys.argv:
         testar_voz()
         return
+    if "--entrar" in sys.argv:
+        entrar_no_cerebro()
+        return
     modo_texto = "--texto" in sys.argv
     apertar_enter = NO_CELULAR and "--continuo" not in sys.argv and not modo_texto
-    if usa_gemini() or usa_compat():
+    if url_cerebro():
+        print(f"  [cérebro] servidor: {url_cerebro()}")
+    elif usa_gemini() or usa_compat():
         print(f"  [cérebro] ordem: {' > '.join(n for n, _ in cerebros())}")
         if "sua-chave" in os.getenv("GEMINI_API_KEY", "") + chave_compat():
             print("  [chave] Você deixou o texto de exemplo 'sua-chave'. Troque pela chave de verdade.")
@@ -1181,6 +1261,9 @@ def conversar(modo_texto: bool, apertar_enter: bool) -> None:
             falar("Entendido. Encerrando operações. Dispensada, Comandante.")
             break
         if "esqueça tudo" in baixa or "apague sua memória" in baixa:
+            if url_cerebro():  # apagar o banco de vez não se faz só com uma frase falada
+                falar("A memória do cérebro fica no servidor. Ainda não apago tudo por voz.")
+                continue
             esquecer_comandante()
             nova_conversa()
             falar("Pronto, esqueci o que eu sabia sobre você. Guardei uma cópia na Lixeira do cofre.")

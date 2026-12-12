@@ -26,6 +26,20 @@ O resumo de conversas longas (`resumidor.py`) usa a API do Claude
 `ANTHROPIC_API_KEY` e gasta créditos. **Ainda não foi testado contra a API real.**
 Há limite por chamada, mas não um limite de gasto por dia (etapa 7).
 
+## O que há (etapa 4)
+- `embeddings.py`: vetores da Voyage AI (`voyage-4`, 1024 dimensões; o modelo fica
+  gravado em cada vetor) e busca por significado, exata e separada por conta
+- `conceitos.py`: conceitos ligados entre si ("Java" leva ao que há sobre "Spring Boot").
+  Hoje os conceitos são criados pelo código; extrair do que é dito vem depois
+- Se a Voyage falhar, a busca segue por palavras e avisa (`falha_na_busca`)
+
+Para ligar: crie uma chave no painel da Voyage, defina `VOYAGE_API_KEY` no terminal e rode
+`.venv\Scripts\python -m cerebro indexar NOME`. O texto das memórias é enviado à Voyage.
+
+**Ainda não testado com a Voyage de verdade.** O limite de similaridade
+(`TANYA_SIMILARIDADE_MINIMA`, padrão 0.4) não foi calibrado. Com a chave definida,
+`pytest tests/test_voyage_real.py -s` testa e mostra os valores.
+
 ## Instalar e testar (PowerShell, Python 3.12)
 ```powershell
 py -3.12 -m venv .venv

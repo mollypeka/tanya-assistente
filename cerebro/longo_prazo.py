@@ -6,6 +6,7 @@ Devolve só registros que existem no banco. Se não houver, encontrou = False.
 import datetime as dt
 import re
 
+from . import conceitos, embeddings
 from .busca import CONSULTA_OU
 
 _TEMPO = re.compile(
@@ -74,7 +75,19 @@ def _procurar(conn, tabela, texto_sql, data_sql, filtro, termos, extra_sql, extr
     return conn.execute(sql, [*extra, *valores, limite]).fetchall()
 
 
-def lembrar(conn, consulta: str, *, conversa_atual=None, agora=None, limite: int = 8) -> dict:
+def _juntar(por_palavra: list, outros: list, data: str, intervalo) -> list:
+    """Acrescenta o que veio por significado ou conceito, sem repetir e respeitando o período."""
+    vistos = {r["id"] for r in por_palavra}
+    for r in outros:
+        if r["id"] not in vistos and (not intervalo or intervalo[0] <= r[data] < intervalo[1]):
+            vistos.add(r["id"])
+            por_palavra.append(r)
+    return por_palavra
+
+
+def lembrar(conn, consulta: str, *, conversa_atual=None, agora=None, limite: int = 8,
+            vetor=None, modelo: str | None = None) -> dict:
+    """Com vetor (da pergunta) e modelo, busca também por significado."""
     intervalo = periodo(consulta, agora)
     termos = _ENCHIMENTO.sub(" ", _TEMPO.sub(" ", consulta)).strip(" ?!.,")
     categorias, tipos = [], []
@@ -112,8 +125,19 @@ def lembrar(conn, consulta: str, *, conversa_atual=None, agora=None, limite: int
         [*valores, limite],
     ).fetchall()
 
+    trechos = []
+    conhecimentos = _juntar(
+        conhecimentos, conceitos.conhecimentos_relacionados(conn, conceitos.citados(conn, consulta)),
+        "criada_em", intervalo)
+    if vetor is not None:
+        parecidos = embeddings.buscar(conn, vetor, modelo, limite=limite)
+        memorias = _juntar(memorias, parecidos["memorias"], "criada_em", intervalo)
+        experiencias = _juntar(experiencias, parecidos["experiencias"], "ocorrida_em", intervalo)
+        conhecimentos = _juntar(conhecimentos, parecidos["conhecimentos"], "criada_em", intervalo)
+        trechos = parecidos["trechos"]
+
     return {
         "periodo": intervalo, "memorias": memorias, "experiencias": experiencias,
-        "conhecimentos": conhecimentos, "mensagens": mensagens,
-        "encontrou": bool(memorias or experiencias or conhecimentos or mensagens),
+        "conhecimentos": conhecimentos, "mensagens": mensagens, "trechos": trechos,
+        "encontrou": bool(memorias or experiencias or conhecimentos or mensagens or trechos),
     }

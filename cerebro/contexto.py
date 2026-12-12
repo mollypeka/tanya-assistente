@@ -5,7 +5,7 @@ Chame montar() ANTES de gravar a fala atual com curto_prazo.adicionar().
 
 import json
 
-from . import curto_prazo, longo_prazo, memorias
+from . import curto_prazo, db, embeddings, longo_prazo, memorias
 from .curto_prazo import estimar_tokens
 
 CABECALHO = (
@@ -21,9 +21,27 @@ def _linha(rotulo: str, data, texto: str) -> str:
     return f"- [{rotulo}{quando}] {json.dumps(texto, ensure_ascii=False)}"
 
 
-def montar(conn, conversa_id, fala: str, *, orcamento: int = 6000, agora=None) -> dict:
+def montar_para(usuario_id, conversa_id, fala: str, gerador=None, url: str | None = None, **opcoes) -> dict:
+    """Gera o vetor da pergunta fora da transação; se falhar, segue só com palavras e avisa."""
+    vetor, falha = None, None
+    if gerador:
+        try:
+            vetor = gerador([fala], "query")[0]
+        except embeddings.FalhaEmbeddings as e:
+            falha = str(e)
+    with db.como_usuario(usuario_id, url) as conn:
+        r = montar(conn, conversa_id, fala, vetor=vetor,
+                   modelo=gerador.modelo if gerador else None, **opcoes)
+    r["busca_por_significado"] = vetor is not None
+    r["falha_na_busca"] = falha
+    return r
+
+
+def montar(conn, conversa_id, fala: str, *, orcamento: int = 6000, agora=None,
+           vetor=None, modelo: str | None = None) -> dict:
     mensagens = curto_prazo.recentes(conn, conversa_id, orcamento // 2)
-    achados = longo_prazo.lembrar(conn, fala, conversa_atual=conversa_id, agora=agora)
+    achados = longo_prazo.lembrar(conn, fala, conversa_atual=conversa_id, agora=agora,
+                                  vetor=vetor, modelo=modelo)
     retomadas = curto_prazo.retomadas(conn, conversa_id, fala, [m["id"] for m in mensagens])
 
     # em ordem de prioridade; o que não couber fica de fora
@@ -44,6 +62,8 @@ def montar(conn, conversa_id, fala: str, *, orcamento: int = 6000, agora=None) -
         candidatos.append(_linha(f"experiência: {e['tipo']}", e["ocorrida_em"], texto))
     for k in achados["conhecimentos"]:
         candidatos.append(_linha(f"conhecimento de {k['fonte']}", k["criada_em"], k["conteudo"]))
+    for t in achados["trechos"]:
+        candidatos.append(_linha("trecho de documento", None, t["conteudo"]))
     for m in achados["mensagens"]:
         candidatos.append(_linha(f"outra conversa, {m['papel']}", m["criada_em"], m["conteudo"]))
     for m in memorias.listar(conn, limite=10):

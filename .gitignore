@@ -1,0 +1,10 @@
+# Este repositório é público: nada pessoal nem segredo entra nele.
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+memoria.json
+Cerebro-Tanya/
+cerebro-backups/
+*.dump
+dora/

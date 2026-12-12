@@ -1,0 +1,3 @@
+-r requirements-cerebro.txt
+pgserver==0.1.4
+pytest==9.2.0

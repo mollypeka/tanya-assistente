@@ -40,6 +40,17 @@ Para ligar: crie uma chave no painel da Voyage, defina `VOYAGE_API_KEY` no termi
 (`TANYA_SIMILARIDADE_MINIMA`, padrão 0.4) não foi calibrado. Com a chave definida,
 `pytest tests/test_voyage_real.py -s` testa e mostra os valores.
 
+## O que há (etapa 5)
+- `extrator.py`: o Claude propõe o que há para aprender numa fala
+- `aprendizado.py`: regras fixas decidem. Só vale o que está na fala; dúvida não substitui
+  informação confiável (fica pendente até o usuário aceitar ou rejeitar); senhas, chaves e
+  "não guarde isso" são respeitados; dá para desligar o aprendizado (`ligar(conn, False)`)
+- Correções aplicadas e conflitos pendentes entram no contexto
+
+Cada fala analisada é um pedido à API do Claude (`TANYA_MODELO_APRENDIZADO`, padrão
+`claude-opus-5-5`); o limite de gasto vem na etapa 7. **Ainda não testado com o Claude de
+verdade** (`tests/test_claude_real.py`). O ensino guiado de um assunto vem na etapa 6.
+
 ## Instalar e testar (PowerShell, Python 3.12)
 ```powershell
 py -3.12 -m venv .venv

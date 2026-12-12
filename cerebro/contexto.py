@@ -5,7 +5,7 @@ Chame montar() ANTES de gravar a fala atual com curto_prazo.adicionar().
 
 import json
 
-from . import curto_prazo, db, embeddings, longo_prazo, memorias
+from . import aprendizado, curto_prazo, db, embeddings, longo_prazo, memorias
 from .curto_prazo import estimar_tokens
 
 CABECALHO = (
@@ -50,6 +50,13 @@ def montar(conn, conversa_id, fala: str, *, orcamento: int = 6000, agora=None,
         candidatos.append(_linha("preferência", None, f"{p['chave']}: {p['valor']}"))
     for m in memorias.listar(conn, categoria="preferencia", limite=10):
         candidatos.append(_linha("preferência", m["criada_em"], m["conteudo"]))
+    for c in aprendizado.correcoes_sobre(conn, fala, [m["id"] for m in achados["memorias"]]):
+        antes = f" (antes: {c['anterior']})" if c["anterior"] else ""
+        if c["estado"] == "aplicada":
+            candidatos.append(_linha("correção, use a informação nova", c["criada_em"], c["proposta"] + antes))
+        else:
+            candidatos.append(_linha("conflito não confirmado, pergunte antes de usar",
+                                     c["criada_em"], c["proposta"] + antes))
     resumo = curto_prazo.resumo(conn, conversa_id)
     if resumo:
         candidatos.append(_linha("resumo desta conversa", None, json.dumps(resumo, ensure_ascii=False)))

@@ -62,6 +62,21 @@ verdade** (`tests/test_claude_real.py`). O ensino guiado de um assunto vem na et
 ```
 Também há `documento listar NOME` e `documento apagar NOME ID`.
 
+## O que há (etapa 7)
+- `orcamento.py`: limite diário de pedidos pagos por conta (padrão: 50 ao Claude e
+  500 à Voyage em 24 h). Conta pedidos, não tokens nem valores em dinheiro
+- `manutencao.py`: sem IA. Vence o que expirou e sugere duplicatas, conflitos e
+  informações antigas; nada é alterado sem aceitar (`responder`)
+- `reflexao.py`: o Claude registra o que foi aprendido numa conversa e sugere o que
+  lembrar ou rever (ainda não testado com o Claude de verdade)
+
+```powershell
+.venv\Scripts\python -m cerebro agendado
+```
+Faz uma passada nas contas em que já é hora e termina. O agendamento em si (Agendador de
+Tarefas ou cron) você configura no servidor; nenhum foi criado. A reflexão e os resumos
+serão disparados pela conversa na etapa 8.
+
 ## Instalar e testar (PowerShell, Python 3.12)
 ```powershell
 py -3.12 -m venv .venv

@@ -7,7 +7,7 @@
 
 import re
 
-from . import curto_prazo, db, experiencias, longo_prazo, memorias
+from . import curto_prazo, db, experiencias, longo_prazo, memorias, orcamento
 
 NAO_GUARDAR = re.compile(r"\bn[aã]o (precisa )?(guard|anot|lembr|memoriz|salv)\w*", re.I)
 DUVIDA = re.compile(r"\b(acho|talvez|n[aã]o tenho certeza|n[aã]o sei|parece|pode ser|ser[aá] que|"
@@ -164,6 +164,10 @@ def aprender_da_fala(usuario_id, conversa_id, fala: str, extrator, url: str | No
         anteriores = [{"papel": m["papel"], "conteudo": m["conteudo"]}
                       for m in curto_prazo.recentes(conn, conversa_id, 800)
                       if m["id"] != mensagem_id]
+    try:
+        orcamento.reservar(usuario_id, "claude", "aprendizado", url)
+    except orcamento.LimiteAtingido:
+        return ["limite_de_uso_atingido"]
     itens = extrator(fala, anteriores, registros)  # se falhar, nada muda no banco
     with db.como_usuario(usuario_id, url) as conn:
         return aplicar(conn, fala, itens, registros, mensagem_id)

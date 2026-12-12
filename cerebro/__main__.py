@@ -4,7 +4,7 @@ import argparse
 import getpass
 from pathlib import Path
 
-from . import backup, contas, db, documentos, embeddings, importar_obsidian
+from . import backup, contas, db, documentos, embeddings, importar_obsidian, manutencao
 
 
 def _como(nome: str, fazer):
@@ -31,6 +31,7 @@ def main() -> None:
     doc.add_argument("acao", choices=["adicionar", "listar", "apagar"])
     doc.add_argument("nome")
     doc.add_argument("alvo", nargs="?", help="arquivo (adicionar) ou id (apagar)")
+    sub.add_parser("agendado", help="uma passada de manutenção nas contas em que já é hora")
     sub.add_parser("backup").add_argument("arquivo", type=Path)
     res = sub.add_parser("restaurar", help="restaura em um banco vazio")
     res.add_argument("arquivo", type=Path)
@@ -78,6 +79,16 @@ def main() -> None:
             _como(a.nome, agir)
         except documentos.DocumentoRecusado as e:
             raise SystemExit(str(e))
+    elif a.comando == "agendado":
+        # tarefa do administrador do banco: não usa IA e não precisa de senhas
+        with db.conectar() as conn:
+            ids = [r["id"] for r in conn.execute("select id from usuarios order by criado_em")]
+        for uid in ids:
+            try:
+                r = manutencao.executar(uid)
+                print(uid, "sem nada a fazer agora" if r is None else r)
+            except Exception as e:  # uma conta com erro não impede as outras
+                print(uid, "falhou:", type(e).__name__)
     elif a.comando == "backup":
         backup.fazer(a.arquivo)
         print(f"Backup salvo em {a.arquivo}")

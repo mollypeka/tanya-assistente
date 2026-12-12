@@ -2,7 +2,7 @@
 
 from psycopg.types.json import Jsonb
 
-from . import db
+from . import db, orcamento
 from .busca import CONSULTA_OU
 
 MANTER_RECENTES = 12        # mensagens que nunca entram no resumo
@@ -100,6 +100,10 @@ def resumir_se_preciso(usuario_id, conversa_id, resumidor, url: str | None = Non
     with db.como_usuario(usuario_id, url) as conn:
         p = pendente_de_resumo(conn, conversa_id)
     if not p:
+        return False
+    try:
+        orcamento.reservar(usuario_id, "claude", "resumo", url)
+    except orcamento.LimiteAtingido:
         return False
     novo = resumidor(p["anterior"], p["mensagens"])  # se falhar, nada muda no banco
     with db.como_usuario(usuario_id, url) as conn:

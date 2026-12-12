@@ -7,7 +7,7 @@ import os
 
 from psycopg.types.json import Jsonb
 
-from . import conceitos, db, experiencias, longo_prazo
+from . import conceitos, db, experiencias, longo_prazo, orcamento
 from .aprendizado import SEGREDO, _normal
 from .claude import novo_cliente, pedir_json
 
@@ -58,6 +58,7 @@ def propor(usuario_id, texto: str, organizador, url: str | None = None) -> dict:
         raise ValueError("O texto parece conter senha ou chave; remova antes de ensinar.")
     with db.como_usuario(usuario_id, url) as conn:
         registros = [k["conteudo"] for k in longo_prazo.lembrar(conn, texto[:500])["conhecimentos"]]
+    orcamento.reservar(usuario_id, "claude", "ensino", url)
     bruto = organizador(texto, registros)  # fora de transação; se falhar, nada muda
     base = _normal(texto)
     proposta = {

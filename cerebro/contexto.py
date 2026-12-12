@@ -5,7 +5,7 @@ Chame montar() ANTES de gravar a fala atual com curto_prazo.adicionar().
 
 import json
 
-from . import aprendizado, curto_prazo, db, embeddings, longo_prazo, memorias
+from . import aprendizado, curto_prazo, db, embeddings, longo_prazo, memorias, orcamento
 from .curto_prazo import estimar_tokens
 
 CABECALHO = (
@@ -27,8 +27,9 @@ def montar_para(usuario_id, conversa_id, fala: str, gerador=None, url: str | Non
     vetor, falha = None, None
     if gerador:
         try:
+            orcamento.reservar(usuario_id, "voyage", "pergunta", url)
             vetor = gerador([fala], "query")[0]
-        except embeddings.FalhaEmbeddings as e:
+        except (embeddings.FalhaEmbeddings, orcamento.LimiteAtingido) as e:
             falha = str(e)
     with db.como_usuario(usuario_id, url) as conn:
         r = montar(conn, conversa_id, fala, vetor=vetor,

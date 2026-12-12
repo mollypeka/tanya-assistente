@@ -10,7 +10,7 @@ import os
 import urllib.error
 import urllib.request
 
-from . import db
+from . import db, orcamento
 
 ENDERECO = "https://api.voyageai.com/v1/embeddings"
 MODELO = os.getenv("TANYA_MODELO_EMBEDDINGS", "voyage-4")
@@ -97,6 +97,10 @@ def indexar(usuario_id, gerador, url: str | None = None, *, lote: int = 64, max_
             if n and tamanho > MAX_CARACTERES:
                 itens = itens[:n]
                 break
+        try:
+            orcamento.reservar(usuario_id, "voyage", "indexar", url)
+        except orcamento.LimiteAtingido:
+            break
         vetores = gerador([i["texto"] for i in itens], "document")  # fora de transação
         with db.como_usuario(usuario_id, url) as conn:
             for item, vetor in zip(itens, vetores):

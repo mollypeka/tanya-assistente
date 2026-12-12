@@ -51,6 +51,17 @@ Cada fala analisada é um pedido à API do Claude (`TANYA_MODELO_APRENDIZADO`, p
 `claude-opus-5-5`); o limite de gasto vem na etapa 7. **Ainda não testado com o Claude de
 verdade** (`tests/test_claude_real.py`). O ensino guiado de um assunto vem na etapa 6.
 
+## O que há (etapa 6)
+- `documentos.py`: PDF, DOCX, TXT, Markdown e CSV (até 20 MB), consulta e exclusão.
+  O contexto diz de qual documento veio cada trecho. PDF escaneado não é lido
+- `ensino.py`: o Claude organiza o que foi ensinado e faz perguntas; só vira
+  conhecimento depois de aprovado (ainda não testado com o Claude de verdade)
+
+```powershell
+.venv\Scripts\python -m cerebro documento adicionar NOME arquivo.pdf
+```
+Também há `documento listar NOME` e `documento apagar NOME ID`.
+
 ## Instalar e testar (PowerShell, Python 3.12)
 ```powershell
 py -3.12 -m venv .venv

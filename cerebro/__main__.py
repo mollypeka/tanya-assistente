@@ -4,7 +4,7 @@ import argparse
 import getpass
 from pathlib import Path
 
-from . import backup, contas, db, embeddings, importar_obsidian
+from . import backup, contas, db, documentos, embeddings, importar_obsidian
 
 
 def _como(nome: str, fazer):
@@ -27,6 +27,10 @@ def main() -> None:
     imp.add_argument("nome")
     imp.add_argument("cofre", type=Path)
     sub.add_parser("indexar", help="gera os embeddings que faltam (usa VOYAGE_API_KEY)").add_argument("nome")
+    doc = sub.add_parser("documento", help="adiciona, lista ou apaga documentos")
+    doc.add_argument("acao", choices=["adicionar", "listar", "apagar"])
+    doc.add_argument("nome")
+    doc.add_argument("alvo", nargs="?", help="arquivo (adicionar) ou id (apagar)")
     sub.add_parser("backup").add_argument("arquivo", type=Path)
     res = sub.add_parser("restaurar", help="restaura em um banco vazio")
     res.add_argument("arquivo", type=Path)
@@ -51,6 +55,28 @@ def main() -> None:
             gerador = embeddings.Voyage()
             print("Vetores gerados:", _como(a.nome, lambda uid: embeddings.indexar(uid, gerador)))
         except embeddings.FalhaEmbeddings as e:
+            raise SystemExit(str(e))
+    elif a.comando == "documento":
+        if a.acao != "listar" and not a.alvo:
+            raise SystemExit("Informe o arquivo ou o id.")
+
+        def agir(uid):
+            with db.como_usuario(uid) as conn:
+                if a.acao == "listar":
+                    for d in documentos.listar(conn):
+                        print(d["id"], d["nome"], f"({d['trechos']} trechos)")
+                elif a.acao == "apagar":
+                    print("Apagado." if documentos.apagar(conn, a.alvo) else "Não encontrado.")
+                else:
+                    arquivo = Path(a.alvo)
+                    if arquivo.stat().st_size > documentos.MAX_BYTES:
+                        raise documentos.DocumentoRecusado("Arquivo maior que 20 MB.")
+                    _, novo = documentos.adicionar(conn, arquivo.name, arquivo.read_bytes())
+                    print("Adicionado." if novo else "Esse conteúdo já estava guardado.")
+
+        try:
+            _como(a.nome, agir)
+        except documentos.DocumentoRecusado as e:
             raise SystemExit(str(e))
     elif a.comando == "backup":
         backup.fazer(a.arquivo)

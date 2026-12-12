@@ -125,7 +125,12 @@ def lembrar(conn, consulta: str, *, conversa_atual=None, agora=None, limite: int
         [*valores, limite],
     ).fetchall()
 
-    trechos = []
+    trechos = conn.execute(
+        "select t.id, t.conteudo, d.nome as documento from trechos t "
+        f"join documentos d on d.id = t.documento_id, {CONSULTA_OU} "
+        "where to_tsvector('portuguese', t.conteudo) @@ q "
+        "order by ts_rank(to_tsvector('portuguese', t.conteudo), q) desc, t.ordem limit 4",
+        (termos,)).fetchall()
     conhecimentos = _juntar(
         conhecimentos, conceitos.conhecimentos_relacionados(conn, conceitos.citados(conn, consulta)),
         "criada_em", intervalo)
@@ -134,7 +139,12 @@ def lembrar(conn, consulta: str, *, conversa_atual=None, agora=None, limite: int
         memorias = _juntar(memorias, parecidos["memorias"], "criada_em", intervalo)
         experiencias = _juntar(experiencias, parecidos["experiencias"], "ocorrida_em", intervalo)
         conhecimentos = _juntar(conhecimentos, parecidos["conhecimentos"], "criada_em", intervalo)
-        trechos = parecidos["trechos"]
+        vistos = {t["id"] for t in trechos}
+        for t in parecidos["trechos"]:
+            if t["id"] not in vistos:
+                t["documento"] = conn.execute(
+                    "select nome from documentos where id = %s", (t["documento_id"],)).fetchone()["nome"]
+                trechos.append(t)
 
     return {
         "periodo": intervalo, "memorias": memorias, "experiencias": experiencias,

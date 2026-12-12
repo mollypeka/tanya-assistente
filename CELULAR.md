@@ -41,7 +41,7 @@ bash ~/tanya-assistente/instalar-celular.sh
 
 ## Atualizar depois
 ```
-cd ~/tanya-assistente && git pull && cp assistente.py personalidade.txt ~/tanya/
+cd ~/tanya-assistente && git pull && cp assistente.py voz.py personalidade.txt ~/tanya/
 ```
 
 ## O que saber sobre o grátis

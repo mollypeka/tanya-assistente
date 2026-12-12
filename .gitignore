@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 memoria.json
 .cerebro-token
+.voz-uso.json
 Cerebro-Tanya/
 cerebro-backups/
 *.dump

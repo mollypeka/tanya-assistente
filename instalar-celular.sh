@@ -16,7 +16,7 @@ echo ">> Voz Francisca (grátis)..."
 AIOHTTP_NO_EXTENSIONS=1 pip install edge-tts || echo "   (sem voz Francisca, vou usar a voz do Android)"
 
 mkdir -p ~/tanya
-cp -f "$(dirname "$0")/assistente.py" "$(dirname "$0")/personalidade.txt" ~/tanya/ 2>/dev/null || true
+cp -f "$(dirname "$0")/assistente.py" "$(dirname "$0")/voz.py" "$(dirname "$0")/personalidade.txt" ~/tanya/ 2>/dev/null || true
 
 cat > "$PREFIX/bin/tanya" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/bash

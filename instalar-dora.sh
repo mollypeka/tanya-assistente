@@ -32,7 +32,7 @@ done
 echo ">> 4/4 Atualizando a Tanya e ligando a Dora..."
 if [ -d "$REPO/.git" ]; then
   git -C "$REPO" pull --ff-only || true
-  cp -f "$REPO/assistente.py" "$REPO/personalidade.txt" "$HOME/tanya/"
+  cp -f "$REPO/assistente.py" "$REPO/voz.py" "$REPO/personalidade.txt" "$HOME/tanya/"
 fi
 sed -i '/ASSISTENTE_ESTILO_VOZ/d' ~/.bashrc
 echo 'export ASSISTENTE_ESTILO_VOZ="6"' >> ~/.bashrc

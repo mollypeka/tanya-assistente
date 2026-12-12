@@ -29,6 +29,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import voz
+
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
@@ -919,10 +921,39 @@ def falar(texto: str) -> None:
     print(f"{NOME}: {texto}")
     if not texto:
         return
-    if NO_CELULAR:
-        falar_celular(texto)
-    else:
-        falar_pc(texto)
+    with voz.Interruptor() as parar:
+        if voz.configurada() and falar_elevenlabs(texto, parar):
+            return
+        if NO_CELULAR:
+            falar_celular(texto, parar)
+        else:
+            falar_pc(texto, parar)
+
+
+_aviso_elevenlabs = False
+
+
+def falar_elevenlabs(texto: str, parar) -> bool:
+    """True se a fala está resolvida. Se falhar, avisa antes de usar outra voz."""
+    global _aviso_elevenlabs
+    try:
+        if NO_CELULAR:
+            if not shutil.which("mpv"):
+                raise voz.FalhaVoz("no celular a ElevenLabs precisa do mpv (pkg install mpv)")
+            voz.falar_no_celular(texto, parar)
+        else:
+            voz.falar_no_pc(texto, parar)
+        return True
+    except Exception as e:
+        print(f"  [voz ElevenLabs falhou] {e}")
+        if getattr(e, "tocou", False) or os.getenv("ELEVENLABS_SEM_RESERVA") == "1":
+            return True  # o texto está na tela
+        if not _aviso_elevenlabs:
+            _aviso_elevenlabs = True
+            aviso = "Minha voz principal falhou. Vou usar a voz reserva. "
+            print(f"  [aviso] {aviso}")
+            (falar_celular if NO_CELULAR else falar_pc)(aviso, parar)
+        return False
 
 
 _aviso_openai = False
@@ -1081,19 +1112,28 @@ def gerar_audio(texto: str, base: Path) -> Path | None:
         return None
 
 
-def falar_celular(texto: str) -> None:
+def tocar_processo(comando: list, parar) -> None:
+    p = subprocess.Popen(comando)
+    while p.poll() is None:
+        if parar():
+            p.kill()
+            break
+        time.sleep(0.05)
+
+
+def falar_celular(texto: str, parar=lambda: False) -> None:
     # Dora, OpenAI ou Francisca se o mpv estiver instalado; senão, a voz do Android.
     base = Path(tempfile.gettempdir()) / "assistente_fala"
     arq = gerar_audio(texto, base) if shutil.which("mpv") else None
     if arq:
-        subprocess.run(["mpv", "--no-video", "--really-quiet", str(arq)])
+        tocar_processo(["mpv", "--no-video", "--really-quiet", "--no-terminal", str(arq)], parar)
         arq.unlink(missing_ok=True)
         return
     # voz do Android, mais aguda para soar jovem
-    subprocess.run(["termux-tts-speak", "-l", "pt", "-n", "BR", "-p", "1.4", "-r", "1.1", texto])
+    tocar_processo(["termux-tts-speak", "-l", "pt", "-n", "BR", "-p", "1.4", "-r", "1.1", texto], parar)
 
 
-def falar_pc(texto: str) -> None:
+def falar_pc(texto: str, parar=lambda: False) -> None:
     global _mixer_pronto
     import pygame
 
@@ -1110,6 +1150,9 @@ def falar_pc(texto: str) -> None:
         pygame.mixer.music.load(str(arq))
         pygame.mixer.music.play()
         while pygame.mixer.music.get_busy():
+            if parar():
+                pygame.mixer.music.stop()
+                break
             time.sleep(0.05)
         pygame.mixer.music.unload()
     except Exception as e:  # sem internet ou sem áudio: pelo menos o texto aparece
@@ -1171,6 +1214,11 @@ def testar_voz() -> None:
     """Toca todos os estilos de voz para você escolher o seu."""
     global VOZ, TOM_HZ, VELOCIDADE, USAR_DORA
     frase = "Major Tanya Degurechaff se apresentando, Comandante. Missão cumprida."
+    if voz.configurada():
+        print("\n--- Voz ElevenLabs (a configurada)")
+        with voz.Interruptor() as parar:
+            falar_elevenlabs(frase, parar)
+        return
     if (DORA_PASTA / "kokoro-v1.0.onnx").exists():
         USAR_DORA = True
         print("\n--- Estilo 6: voz Dora (Kokoro, roda no aparelho)")
@@ -1189,6 +1237,13 @@ def testar_voz() -> None:
 def main() -> None:
     if "--testar-voz" in sys.argv:
         testar_voz()
+        return
+    if "--vozes" in sys.argv:
+        try:
+            for voz_id, nome in voz.listar_vozes():
+                print(f"{voz_id}  {nome}")
+        except voz.FalhaVoz as e:
+            print(f"Não consegui listar as vozes: {e}")
         return
     if "--entrar" in sys.argv:
         entrar_no_cerebro()

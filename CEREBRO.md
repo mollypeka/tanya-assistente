@@ -108,6 +108,29 @@ só escuta no próprio computador; o HTTPS na frente ainda não foi montado).
 No modo cérebro, o cofre do Obsidian não é lido nem escrito (traga-o com `importar`), e as
 "skills" do cofre não são usadas.
 
+## Voz ElevenLabs e interrupção (etapa 9)
+Funciona com ou sem o cérebro. Sem configurar, as vozes de antes continuam.
+**Ainda não testada com uma conta ElevenLabs de verdade.**
+
+| Variável | Para quê |
+|---|---|
+| `ELEVENLABS_API_KEY` | sua chave (nunca no código nem no chat) |
+| `ELEVENLABS_VOICE_ID` | a voz; `python assistente.py --vozes` lista as da sua conta |
+| `ELEVENLABS_MODELO` | padrão `eleven_flash_v2_5` (rápido); `eleven_multilingual_v2` (mais natural) |
+| `ELEVENLABS_VELOCIDADE` | 0.7 a 1.2 |
+| `ELEVENLABS_ESTABILIDADE` | 0 a 1, padrão 0.45; menor é mais expressiva |
+| `ELEVENLABS_ESTILO`, `ELEVENLABS_SEMELHANCA` | 0 a 1 |
+| `ELEVENLABS_LIMITE_CARACTERES_DIA` | padrão 20000, contado em cada aparelho |
+| `ELEVENLABS_SEM_RESERVA` | `1`: se falhar, só mostra o texto |
+
+Voz da Voice Library: adicione-a à sua conta no site e use o ID dela.
+Se a ElevenLabs falhar, a Tanya avisa antes de usar outra voz.
+
+**Interromper a fala:** aperte uma tecla (Windows) ou Enter (Termux). Com fone de ouvido,
+`ASSISTENTE_INTERROMPER_POR_VOZ=1` também para quando você fala (só no computador;
+`ASSISTENTE_LIMIAR_VOZ` ajusta a sensibilidade). Com a voz do Android, a interrupção pode
+não cortar o som. O áudio chega em streaming, mas a resposta do modelo ainda é esperada inteira.
+
 ## Instalar e testar (PowerShell, Python 3.12)
 ```powershell
 py -3.12 -m venv .venv

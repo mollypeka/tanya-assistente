@@ -40,7 +40,9 @@ def rodar(versao: str) -> None:
     _ok(bool(os.getenv("FISH_API_KEY", "").strip()), "FISH_API_KEY (voz do Fish Audio)", "opcional")
     for nome, var in (("Groq (cérebro reserva + ouvido Whisper)", "GROQ_API_KEY"), ("Cerebras", "CEREBRAS_API_KEY"),
                       ("Mistral", "MISTRAL_API_KEY"), ("GitHub Models", "GITHUB_MODELS_TOKEN"),
-                      ("NVIDIA", "NVIDIA_API_KEY"), ("OpenRouter", "OPENROUTER_API_KEY")):
+                      ("NVIDIA", "NVIDIA_API_KEY"), ("OpenRouter", "OPENROUTER_API_KEY"), ("LLM7", "LLM7_API_KEY"),
+                      ("Cohere", "COHERE_API_KEY"), ("Chutes", "CHUTES_API_KEY"), ("Glhf", "GLHF_API_KEY"),
+                      ("Ollama Cloud", "OLLAMA_API_KEY"), ("Z AI", "ZAI_API_KEY"), ("xAI Grok", "XAI_API_KEY")):
         _ok(bool(os.getenv(var, "").strip()), f"{var} ({nome})", "opcional: mais uma IA no revezamento")
 
     print("\nInternet:")

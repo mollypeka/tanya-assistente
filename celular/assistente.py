@@ -691,13 +691,34 @@ PROVEDORES = [
     ("Mistral", "MISTRAL_API_KEY", "https://api.mistral.ai/v1", ["mistral-large-latest", "mistral-medium", "mistral-small-latest"]),
     ("GitHub Models", "GITHUB_MODELS_TOKEN", "https://models.github.ai/inference", ["openai/gpt-4.1-mini", "openai/gpt-4o-mini"]),
     ("NVIDIA", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1", ["llama-3.3-70b", "nemotron", "llama"]),
+    # da lista awesome-freellm-apis (todas compatíveis com OpenAI)
+    ("LLM7", "LLM7_API_KEY", "https://api.llm7.io/v1", ["gpt-oss", "llama", "qwen", "mistral"]),
+    ("Cohere", "COHERE_API_KEY", "https://api.cohere.ai/compatibility/v1", ["command-a", "command-r-plus", "command-r"]),
+    ("Kilo", "KILO_API_KEY", "https://api.kilo.ai/api/gateway", ["free", "qwen", "llama"]),
+    ("OpenCode Zen", "OPENCODE_API_KEY", "https://opencode.ai/zen/v1", ["free", "qwen", "kimi", "glm"]),
+    ("Chutes", "CHUTES_API_KEY", "https://llm.chutes.ai/v1", ["deepseek", "qwen", "llama"]),
+    ("Glhf", "GLHF_API_KEY", "https://glhf.chat/api/openai/v1", ["llama-3.3-70b", "qwen", "llama"]),
+    ("SiliconFlow", "SILICONFLOW_API_KEY", "https://api.siliconflow.cn/v1", ["qwen", "deepseek", "glm"]),
+    ("ModelScope", "MODELSCOPE_API_KEY", "https://api-inference.modelscope.cn/v1", ["qwen", "deepseek"]),
+    ("Ollama Cloud", "OLLAMA_API_KEY", "https://ollama.com/v1", ["gpt-oss", "qwen", "deepseek", "llama"]),
+    ("Z AI", "ZAI_API_KEY", "https://open.bigmodel.cn/api/paas/v4", ["glm-4.5-flash", "glm-4-flash", "flash"]),
+    ("OVHcloud", "OVH_API_KEY", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", ["llama-3.3-70b", "qwen", "llama"]),
+    ("xAI Grok", "XAI_API_KEY", "https://api.x.ai/v1", ["grok-4-fast", "grok-3-mini", "grok"]),
 ]
 _modelo_provedor: dict = {}
 _provedor_esgotado: dict = {}  # nome -> até quando descansar (passou do limite)
 
 
 def provedores_ativos() -> list:
-    return [p for p in PROVEDORES if os.getenv(p[1], "").strip()]
+    """As IAs com chave. IA_ORDEM (ex.: "groq,cerebras,mistral") muda a ordem de preferência."""
+    ativos = [p for p in PROVEDORES if os.getenv(p[1], "").strip()]
+    ordem = [o.strip().lower() for o in os.getenv("IA_ORDEM", "").split(",") if o.strip()]
+    if ordem:
+        def pos(p):
+            n = p[0].lower()
+            return next((i for i, o in enumerate(ordem) if o in n), len(ordem))
+        ativos.sort(key=pos)
+    return ativos
 
 
 def _modelo_de(nome: str, base: str, chave: str, prefs: list) -> str:
@@ -727,8 +748,9 @@ def pedir_provedor(prov: tuple, mensagens: list) -> str:
         raise FalhaCerebro(f"{nome} está descansando do limite.")
     chave = os.getenv(var, "").strip()
     modelo = _modelo_de(nome, base, chave, prefs)
+    cab = {} if chave.lower() in ("livre", "anonimo", "anônimo") else {"Authorization": f"Bearer {chave}"}
     try:
-        r = httpx.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {chave}"},
+        r = httpx.post(f"{base}/chat/completions", headers=cab,
                        json={"model": modelo, "messages": mensagens, "max_tokens": 1500}, timeout=90)
     except httpx.HTTPError as e:
         raise FalhaCerebro(f"Sem conexão com {nome}: {e}")
@@ -759,7 +781,8 @@ def cerebros() -> list:
     """Ordem: Gemini > Groq > Cerebras > Mistral > GitHub > NVIDIA > OpenRouter > Claude (pago).
     Se uma IA passar do limite, a próxima assume sozinha."""
     lista = []
-    if usa_gemini() and time.time() >= _provedor_esgotado.get("Gemini", 0):
+    gemini_depois = os.getenv("IA_GEMINI_POR_ULTIMO", "0").strip() == "1"
+    if usa_gemini() and not gemini_depois and time.time() >= _provedor_esgotado.get("Gemini", 0):
         lista.append(("Gemini", pensar_gemini))
     lista += [(p[0], _pensar_com(p)) for p in provedores_ativos()]
     if usa_compat():

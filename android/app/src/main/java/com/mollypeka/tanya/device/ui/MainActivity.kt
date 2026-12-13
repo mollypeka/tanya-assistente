@@ -338,6 +338,19 @@ private fun Ajustes() {
                 Toast.makeText(c, if (chave.isBlank()) "Chave apagada" else "Chave salva ✔", Toast.LENGTH_SHORT).show()
             }, Modifier.padding(top = 6.dp)) { Text("Salvar") }
         }
+        Bloco("IAs reservas (quando o Gemini bate o limite)") {
+            var groq by remember { mutableStateOf(prefs.groqKey) }
+            var or by remember { mutableStateOf(prefs.openrouterKey) }
+            Text("Chave do Groq (console.groq.com/keys)", color = Color.Gray, fontSize = 12.sp)
+            OutlinedTextField(groq, { groq = it }, Modifier.fillMaxWidth(), singleLine = true)
+            Text("Chave do OpenRouter (opcional, openrouter.ai/keys)", color = Color.Gray, fontSize = 12.sp)
+            OutlinedTextField(or, { or = it }, Modifier.fillMaxWidth(), singleLine = true)
+            Button({
+                prefs.groqKey = groq
+                prefs.openrouterKey = or
+                Toast.makeText(c, "Reservas salvas ✔", Toast.LENGTH_SHORT).show()
+            }, Modifier.padding(top = 6.dp)) { Text("Salvar reservas") }
+        }
         Bloco("Nível de autonomia") {
             listOf(
                 1 to "1 — Assistido: pede confirmação antes de cada ação",

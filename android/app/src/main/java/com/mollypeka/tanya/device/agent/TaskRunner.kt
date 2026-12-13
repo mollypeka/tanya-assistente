@@ -76,7 +76,8 @@ class TaskRunner(private val app: TanyaApp) {
     val estado: StateFlow<EstadoTarefa> = _estado
     private var job: Job? = null
     private val ids = AtomicInteger(1)
-    private val gemini = Gemini({ app.prefs.geminiKey }, { app.prefs.modelo })
+    private val gemini = Gemini({ app.prefs.geminiKey }, { app.prefs.modelo },
+        { Gemini.reservasPadrao(app.prefs.groqKey, app.prefs.openrouterKey) })
 
     init {
         escopo.launch { Habilidades.semear(app) }

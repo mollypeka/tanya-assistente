@@ -56,6 +56,15 @@ class Prefs(context: Context) {
         get() = sp.getString("gemini_key", "") ?: ""
         set(v) = sp.edit().putString("gemini_key", v.trim()).apply()
 
+    /** Reserva quando o Gemini bate o limite grátis (Groq: llama 4 scout enxerga imagens). */
+    var groqKey: String
+        get() = sp.getString("groq_key", "") ?: ""
+        set(v) = sp.edit().putString("groq_key", v.trim()).apply()
+
+    var openrouterKey: String
+        get() = sp.getString("openrouter_key", "") ?: ""
+        set(v) = sp.edit().putString("openrouter_key", v.trim()).apply()
+
     var modelo: String
         get() = sp.getString("modelo", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
         set(v) = sp.edit().putString("modelo", v.trim()).apply()

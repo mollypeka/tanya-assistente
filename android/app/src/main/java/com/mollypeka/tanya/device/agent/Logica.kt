@@ -121,7 +121,7 @@ object Seguranca {
         "transferencia", "confirmar compra", "assinar", "subscribe", "formatar", "redefinir", "reset",
     )
     private val PACOTES_SENSIVEIS = listOf(
-        "nu.production", "itau", "bradesco", "santander", "bb.android", "caixa", "inter", "picpay", "mercadopago",
+        "nu.production", "itau", "bradesco", "santander", "bb.android", "caixa", "intermedium", "picpay", "mercadopago",
         "paypal", "c6bank", "nubank", "binance", "mercadolibre", "shopee", "amazon", "aliexpress",
     )
     private val PACOTES_PROIBIDOS = listOf("permissioncontroller", "packageinstaller")

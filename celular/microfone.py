@@ -170,12 +170,23 @@ class Microfone:
             pass
 
     def _ler(self) -> None:
+        zeros, avisou = 0, False
         try:
             while not self._fim.is_set():
                 dados = self._ffmpeg.stdout.read(BLOCO)
                 if not dados:
                     break
-                self.fila.put((dados, volume(dados)))
+                nivel = volume(dados)
+                # som 100% zerado por vários segundos: o Android cortou o microfone (app em segundo plano)
+                zeros = zeros + 1 if nivel == 0 else 0
+                if zeros == BLOCOS_POR_SEG * 6 and not avisou:
+                    avisou = True
+                    print("  [microfone] o Android cortou o microfone com o Termux em segundo plano."
+                          " Veja a dica 'ouvir fora do Termux' (tanya --diagnostico).")
+                if nivel and avisou:
+                    avisou = False
+                    print("  [microfone] voltei a ouvir.")
+                self.fila.put((dados, nivel))
         except (OSError, ValueError, AttributeError):
             pass
 
@@ -416,18 +427,26 @@ def _pedir_transcricao(modelo: str, jeito: str, chave: str, b64: str, mime: str)
 
 
 _ogg_ok = True
+_gemini_ouvido_pausa = 0.0  # o Google bateu o limite: o Whisper do Groq ouve até essa hora
 
 
-def transcrever(pcm: bytes, modelos: list[str]) -> str | None:
-    """Texto do que você falou; '' se não teve fala; None se o Gemini falhou."""
-    global _melhor, _ogg_ok
+def transcrever(pcm: bytes, modelos: list[str], groq_primeiro: bool = False) -> str | None:
+    """Texto do que você falou; '' se não teve fala; None se o Gemini falhou.
+    groq_primeiro: enquanto ela dorme (esperando o nome), usa o Whisper do Groq e poupa a cota do Gemini."""
+    global _melhor, _ogg_ok, _gemini_ouvido_pausa
     import httpx
 
     chave = os.getenv("GEMINI_API_KEY", "").strip()
-    if not chave:
-        print("  [ouvido] falta GEMINI_API_KEY para transcrever")
-        return None
     dados, mime = comprimir(pcm) if _ogg_ok else (para_wav(aumentar(pcm)), "audio/wav")
+    if groq_primeiro or not chave or time.time() < _gemini_ouvido_pausa:
+        texto = transcrever_groq(dados, mime)
+        if texto is not None:
+            return texto
+    if not chave:
+        print("  [ouvido] falta GEMINI_API_KEY (ou GROQ_API_KEY) para transcrever")
+        return None
+    if time.time() < _gemini_ouvido_pausa:
+        return None
     b64 = base64.b64encode(dados).decode()
     # o modelo leve transcreve igual e responde mais rápido
     rapido = os.getenv("ASSISTENTE_OUVIDO_MODELO", "gemini-3.5-flash-lite").strip()
@@ -450,6 +469,8 @@ def transcrever(pcm: bytes, modelos: list[str]) -> str | None:
     if mime == "audio/ogg" and all(" 400" in e or ": 400" in e for e in erros):
         _ogg_ok = False  # o Gemini não aceitou o áudio comprimido: tenta em WAV
         return transcrever(pcm, modelos)
+    if erros and all(" 429" in e or ": 429" in e for e in erros):
+        _gemini_ouvido_pausa = time.time() + 3600  # cota do Google acabou: 1 h só com o Groq
     texto = transcrever_groq(dados, mime)  # Gemini no limite: o Whisper do Groq (grátis) ouve
     if texto is not None:
         return texto

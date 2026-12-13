@@ -15,11 +15,13 @@ Ajustes (~/.bashrc):
   ASSISTENTE_SENTIDOS=0              desliga tudo
   ASSISTENTE_SENTIR_NOTIF_TEXTO=1    deixa ela ler o TEXTO das notificações (vai para o Gemini)
   ASSISTENTE_SACUDIR=0               não usa o sensor de movimento
+  ASSISTENTE_LER_MENSAGENS=0         não lê as mensagens (WhatsApp, Telegram, SMS...) em voz alta
 """
 
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -35,6 +37,16 @@ NOMES_APPS = {"com.whatsapp": "WhatsApp", "com.whatsapp.w4b": "WhatsApp Business
               "com.google.android.gm": "Gmail", "com.discord": "Discord", "com.zhiliaoapp.musically": "TikTok",
               "com.google.android.youtube": "YouTube", "com.mercadolibre": "Mercado Livre",
               "com.shopee.br": "Shopee", "com.nu.production": "Nubank", "com.facebook.orca": "Messenger"}
+# apps de conversa: ela lê a mensagem e dá palpite (ASSISTENTE_LER_MENSAGENS=0 desliga)
+APPS_MENSAGEM = {"com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.thunderdog.challegram",
+                 "com.instagram.android", "com.facebook.orca", "com.discord", "com.google.android.apps.messaging",
+                 "com.samsung.android.messaging", "com.android.mms", "com.google.android.gm", "com.microsoft.teams",
+                 "com.snapchat.android", "jp.naver.line.android"}
+NOMES_APPS.update({"com.google.android.apps.messaging": "SMS", "com.samsung.android.messaging": "SMS",
+                   "com.android.mms": "SMS", "org.thunderdog.challegram": "Telegram",
+                   "com.microsoft.teams": "Teams", "jp.naver.line.android": "LINE", "com.snapchat.android": "Snapchat"})
+_RESUMO = re.compile(r"^\d+\s+(novas\s+)?mensage|^\d+ new messages|mensagens de \d+ conversas|checking for new", re.I)
+_CODIGO = re.compile(r"c[oó]digo|code\b|senha|password|\botp\b|token|verifica[cç][aã]o|\bpin\b", re.I)
 COMANDOS_MARCANTES = ("git push", "git commit", "pip install", "pkg install", "npm install", "python",
                       "rm -rf", "sudo", "ssh ", "apt upgrade", "pkg upgrade")
 
@@ -131,6 +143,20 @@ class Sentidos:
             if chave in self._vistas or pacote in APPS_IGNORAR or n.get("ongoing"):
                 continue
             self._vistas.add(chave)
+            conteudo = str(n.get("content", "") or "")
+            if pacote in APPS_MENSAGEM and _RESUMO.search(conteudo):
+                continue  # "3 novas mensagens": as mensagens de verdade vêm em notificações próprias
+            if pacote in APPS_MENSAGEM and _CODIGO.search(conteudo):
+                # código de verificação / senha: não lê em voz alta nem manda para a IA
+                if not primeira:
+                    self.emitir("notificacao", app=NOMES_APPS.get(pacote, pacote.split(".")[-1]),
+                                titulo=f"{n.get('title') or ''} (código de verificação, não li)"[:80], texto="")
+                continue
+            if (not primeira and pacote in APPS_MENSAGEM and conteudo and not _RESUMO.search(conteudo)
+                    and os.getenv("ASSISTENTE_LER_MENSAGENS", "1").strip() != "0"):
+                self.emitir("mensagem", app=NOMES_APPS.get(pacote, pacote.split(".")[-1]),
+                            titulo=str(n.get("title") or "")[:80], texto=conteudo[:600])
+                continue
             if not primeira and n.get("title"):
                 self.emitir("notificacao", app=NOMES_APPS.get(pacote, pacote.split(".")[-1]),
                             titulo=str(n.get("title"))[:60],
@@ -249,6 +275,7 @@ def instalar_gancho_bash() -> bool:
 # tipo -> (animação, frase pronta caso o cérebro não responda)
 REACOES = {
     "notificacao": ("notificacao", "Chegou coisa no {app}. {titulo}."),
+    "mensagem": ("notificacao", "Mensagem no {app}, de {titulo}: {texto}"),
     "musica": ("eu_gosto", "Hmm, {titulo}. Até que presta."),
     "copiou": ("curiosa", "Copiou o quê aí? Deixa eu ver..."),
     "erro_bash": ("negar", "Erro no Termux. Nada grave... acho."),
@@ -274,6 +301,7 @@ def descrever(tipo: str, dados: dict) -> tuple[str, str, str]:
     desc = {
         "notificacao": lambda: f"chegou uma notificação do {dados.get('app')}: {dados.get('titulo')}"
                                + (f" - {dados.get('texto')}" if dados.get("texto") else ""),
+        "mensagem": lambda: f"chegou mensagem no {dados.get('app')} de {dados.get('titulo')}: \"{dados.get('texto')}\"",
         "musica": lambda: f"ele começou a ouvir a música {dados.get('titulo')}",
         "copiou": lambda: f"ele copiou este texto: {dados.get('texto')}",
         "erro_bash": lambda: f"o comando '{dados.get('comando')}' que ele rodou no Termux deu erro (código {dados.get('codigo')})",

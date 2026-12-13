@@ -122,6 +122,13 @@ def rodar(versao: str) -> None:
                                ("ASSISTENTE_VER_PRINTS", "1", "comentar prints"),
                                ("ASSISTENTE_COMENTAR_EM_VOZ", "1", "comentar em voz"),
                                ("ASSISTENTE_ESTUDOS_DIA", "3", "estudos por dia"),
-                               ("ASSISTENTE_AVATAR", "1", "personagem na tela")):
+                               ("ASSISTENTE_AVATAR", "1", "personagem na tela"),
+                               ("ASSISTENTE_CHAMAR", "1", "só responde quando chama o nome"),
+                               ("ASSISTENTE_LER_MENSAGENS", "1", "ler mensagens e dar palpite"),
+                               ("ASSISTENTE_ESPERA_PALPITE", "20", "segundos esperando resposta ao palpite")):
         print(f"       {texto}: {os.getenv(var, padrao)}")
+    print("\nOuvir fora do Termux (dica):")
+    print("       1) Ajustes do Android > Apps > Termux > Bateria > Sem restrições")
+    print("       2) Ajustes > Apps > Termux > Permissões > Microfone > Permitir só durante o uso")
+    print("       3) Abra a Tanya com o Termux na tela e só depois troque de app (não feche o Termux)")
     print("\nMande um print desta tela se algo estiver com XX.\n")

@@ -21,6 +21,7 @@ import asyncio
 import datetime
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -44,9 +45,9 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
-VERSAO = "2026.12.13-revezamento2"
+VERSAO = "2026.12.13-chamar"
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
-CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,degurechaff").split(",")]
+CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,tânya,tanja,tanha,degurechaff").split(",")]
 
 # Voz expressiva (OpenAI). Usada se a variável OPENAI_API_KEY existir.
 VOZ_OPENAI = os.getenv("ASSISTENTE_VOZ_OPENAI", "marin")  # femininas: marin, coral, nova, shimmer, sage
@@ -918,9 +919,11 @@ def refletir() -> None:
 def pensar_sozinha(sistema: str, pedido: str) -> str | None:
     """Uma pergunta avulsa ao cérebro, fora da conversa (usada na reflexão)."""
     try:
-        if usa_gemini():
+        if usa_gemini() and time.time() >= _provedor_esgotado.get("Gemini", 0):
             passo = {"type": "user_input", "content": [{"type": "text", "text": pedido}]}
             r, _ = chamar_gemini(sistema, [passo])
+            if r is not None and r.status_code == 429:
+                _provedor_esgotado["Gemini"] = time.time() + (3 * 3600 if "per day" in r.text.lower() else 15 * 60)
             if r is not None and r.status_code == 200 and textos_gemini(r):
                 return textos_gemini(r)
         for prov in provedores_ativos():
@@ -1107,6 +1110,15 @@ PENDENTES: list = []       # ações que o cérebro pediu (acoes.py)
 _calar = threading.Event() # você tocou na personagem: ela para de falar
 SENTIDOS = None            # o que ela percebe no celular (sentidos.py)
 _fala_lock = threading.RLock()  # uma fala de cada vez (conversa ou comentário)
+_ativa_ate = 0.0           # até quando ela escuta sem você dizer o nome (depois, "dorme")
+_ultimo_comentario = (0.0, "")  # o que ela falou sozinha por último (para entender a sua resposta)
+_veio_digitado = False     # a última fala veio do teclado (não precisa do nome)
+# Modo chamar: ela fica quieta esperando o nome ("Tanya, ...") e responde. ASSISTENTE_CHAMAR=0 volta à conversa livre.
+MODO_CHAMAR = os.getenv("ASSISTENTE_CHAMAR", "1").strip() != "0"
+SEGUNDOS_CONVERSA = int(os.getenv("ASSISTENTE_SEGUNDOS_CONVERSA", str(SEGUNDOS_CONVERSA)) or SEGUNDOS_CONVERSA)
+ESPERA_PALPITE = int(os.getenv("ASSISTENTE_ESPERA_PALPITE", "20") or 20)  # depois de um palpite sozinha
+PARAR = re.compile(r"^(para|pare|parar|chega|cala a boca|cala boca|fica quieta|fique quieta|quieta|silencio|"
+                   r"dorme|vai dormir|pode parar|para de falar|depois|agora nao|nada|deixa|esquece)$")
 _teclado_ativo = False     # no modo voz, o que você digita no Termux também vai para ela
 _foi_interrompida = False  # você cortou a última fala dela falando por cima?
 _dito_ate = ""             # mais ou menos até onde ela chegou a falar
@@ -1404,7 +1416,13 @@ _rec = None
 _mic = None
 
 
+def dormindo() -> bool:
+    return MODO_CHAMAR and time.time() > _ativa_ate
+
+
 def ouvir() -> str:
+    global _veio_digitado
+    _veio_digitado = False
     if NO_CELULAR and MIC and MIC.ativo:
         # Microfone contínuo: espera você falar, percebe quando parou e o Gemini transcreve.
         if not _foi_interrompida:
@@ -1417,11 +1435,14 @@ def ouvir() -> str:
                 return ""
             if isinstance(pcm, str):  # você escreveu na caixinha dela
                 print("  [você escreveu]")
+                _veio_digitado = True
                 return pcm
+            if dormindo() and len(pcm) > 12 * microfone.TAXA * 2:
+                continue  # dormindo: fala longa sem pausa é conversa de outra pessoa/TV, não chamada
             if AVATAR:
                 AVATAR.estado("pensando")
             t = time.time()
-            texto = microfone.transcrever(pcm, GEMINI_MODELOS)
+            texto = microfone.transcrever(pcm, GEMINI_MODELOS, groq_primeiro=dormindo())
             print(f"  [entendi em {time.time() - t:.1f} s]")
             if texto is None:  # o Gemini falhou (o erro aparece na tela)
                 return ""
@@ -1481,7 +1502,7 @@ def tem_microfone() -> bool:
 
 
 # ------------------------------ LOOP PRINCIPAL ------------------------------
-DESPEDIDAS = ("desligar", "pode desligar", "tchau", "até logo", "encerrar")
+DESPEDIDAS = ("desligar", "desliga", "desligue", "pode desligar", "tchau", "até logo", "encerrar")
 
 
 def testar_voz() -> None:
@@ -1630,6 +1651,9 @@ def main() -> None:
 def conversar(modo_texto: bool, apertar_enter: bool, livre: bool = False) -> None:
     if modo_texto:
         falar("Oi, amigo. Vai digitando, que eu finjo que não estou ocupada.")
+    elif livre and MODO_CHAMAR:
+        falar("Tô aqui. Me chama de Tanya quando precisar. E fala para, que eu paro.")
+        threading.Thread(target=_vigiar_sono, daemon=True).start()
     elif livre:
         falar("Pode falar, Fábio desgraçado. Tô ouvindo. E pode me cortar, que eu paro.")
     elif apertar_enter:
@@ -1643,7 +1667,7 @@ def conversar(modo_texto: bool, apertar_enter: bool, livre: bool = False) -> Non
         threading.Thread(target=_ler_teclado, daemon=True).start()
         print("  [dica] Pode falar OU digitar aqui no Termux e apertar Enter, a qualquer hora."
               " Enter sozinho corta a fala dela.")
-    ativa_ate = 0.0
+    global _ativa_ate, _ultimo_comentario
     while True:
         try:
             if modo_texto:
@@ -1663,21 +1687,31 @@ def conversar(modo_texto: bool, apertar_enter: bool, livre: bool = False) -> Non
             print(f"Você: {fala}")
 
         baixa = fala.lower()
-        if not modo_texto and not apertar_enter and not livre:
-            chamou = any(p in baixa for p in CHAMADAS)
-            if not chamou and time.time() > ativa_ate:
+        precisa_nome = not modo_texto and not apertar_enter and (not livre or MODO_CHAMAR) and not _veio_digitado
+        chamou = any(p in baixa for p in CHAMADAS)
+        resto = fala
+        for p in CHAMADAS + ["major", "majora"]:
+            resto = re.sub(re.escape(p), "", resto, flags=re.I)
+        resto = resto.strip(" ,.!?")
+        if precisa_nome:
+            if not chamou and time.time() > _ativa_ate:
+                print("  [dormindo: não falaram meu nome]")
                 continue  # não falaram com ela
-            if chamou:
-                resto = fala
-                for p in CHAMADAS + ["major", "majora"]:
-                    resto = re.sub(re.escape(p), "", resto, flags=re.I)
-                resto = resto.strip(" ,.!?")
-                if not resto:
-                    falar("Fala. Tô ouvindo, infelizmente.")
-                    ativa_ate = time.time() + SEGUNDOS_CONVERSA
-                    continue
+            if chamou and not resto:
+                falar("Fala. Tô ouvindo, infelizmente.")
+                _ativa_ate = time.time() + SEGUNDOS_CONVERSA
+                continue
+        if PARAR.match(acoes.sem_acento(resto.lower()).strip(" ,.!?")):
+            # "para", "chega", "cala a boca"...: ela para e volta a dormir até chamar o nome
+            _calar.set()
+            PENDENTES.clear()
+            _ativa_ate = 0.0
+            falar("Tá.")
+            print("  [dormindo: me chama de Tanya]")
+            continue
 
-        if len(baixa) < 40 and any(p in baixa for p in DESPEDIDAS):
+        if re.fullmatch(r"(pode |ja pode |entao )?(" + "|".join(acoes.sem_acento(d) for d in DESPEDIDAS) + r")( (tudo|ai|agora|logo))?",
+                        acoes.sem_acento(resto.lower()).strip(" ,.!?")):
             falar("Já vai? Que pena. Quase senti alguma coisa. Tchau, amigo.")
             break
         if "esqueça tudo" in baixa or "apague sua memória" in baixa:
@@ -1701,6 +1735,10 @@ def conversar(modo_texto: bool, apertar_enter: bool, livre: bool = False) -> Non
             ouviu = f' Ele ouviu mais ou menos até: "...{trecho}".' if trecho else " Ele quase não ouviu nada."
             pedido = (f"(Ele te interrompeu no meio da sua última resposta.{ouviu} "
                       f"Responda ao que ele disse agora, curto, sem repetir o que já falou.) {fala}")
+        quando, dito = _ultimo_comentario
+        if dito and time.time() - quando < ESPERA_PALPITE + 30:
+            pedido = f"(Há pouco você falou sozinha com ele. {dito[:1500]}\nAgora ele respondeu:) {pedido}"
+            _ultimo_comentario = (0.0, "")
         t = time.time()
         if AVATAR:
             AVATAR.estado("pensando")
@@ -1709,7 +1747,20 @@ def conversar(modo_texto: bool, apertar_enter: bool, livre: bool = False) -> Non
         falar(resposta)
         if PENDENTES:
             fazer_acoes(modo_texto, apertar_enter)
-        ativa_ate = time.time() + SEGUNDOS_CONVERSA
+        _ativa_ate = time.time() + SEGUNDOS_CONVERSA
+
+
+def _vigiar_sono() -> None:
+    """Avisa na tela quando ela volta a dormir (passou o tempo sem você responder)."""
+    acordada = False
+    while True:
+        time.sleep(1)
+        agora = not dormindo()
+        if acordada and not agora:
+            print("  [dormindo: me chama de Tanya]")
+            if AVATAR:
+                AVATAR.humor("sonolenta")
+        acordada = agora
 
 
 def _pausar() -> None:
@@ -1755,8 +1806,16 @@ PEDIDO_COMENTARIO = (
 )
 
 
-def _comentario(desc: str) -> str | None:
-    texto = pensar_sozinha(sistema_atual or montar_sistema(), PEDIDO_COMENTARIO.format(desc=desc))
+PEDIDO_MENSAGEM = (
+    "(Ninguém te perguntou nada. Chegou isto no celular dele:\n{desc}\n) "
+    "Avise ele falando: diga de quem é e o que a pessoa disse (leia a mensagem se for curta; se for longa, resuma). "
+    "Depois dê UM palpite curto do seu jeito: o que achou, o que a pessoa parece querer, ou uma sugestão de resposta. "
+    "No máximo 50 palavras no total, sem marcações nem emojis. Não mande nada, só sugira."
+)
+
+
+def _comentario(desc: str, pedido: str = PEDIDO_COMENTARIO, limite: int = 160) -> str | None:
+    texto = pensar_sozinha(sistema_atual or montar_sistema(), pedido.format(desc=desc))
     if not texto:
         return None
     m = re.search(r"<humor>(.*?)</humor>", texto, flags=re.S | re.I)
@@ -1764,17 +1823,28 @@ def _comentario(desc: str) -> str | None:
         AVATAR.humor(m.group(1))
     texto = re.sub(r"<(\w+)[^>]*>.*?</\1>", "", texto, flags=re.S)
     texto = limpar_para_fala(re.sub(r"<[^>]+>", "", texto))
-    return texto[:160] or None
+    return texto[:limite] or None
 
 
-def _falar_comentario(texto: str) -> None:
-    """Fala um comentário sozinha, se ninguém estiver falando e você não estiver no meio de uma frase."""
-    if os.getenv("ASSISTENTE_COMENTAR_EM_VOZ", "1").strip() == "0":
-        return
+def _pausada() -> bool:
+    return bool(MIC and MIC.surdo_ate > time.time() + 10 ** 8)
+
+
+def _falar_comentario(texto: str, esperar: float = 0, contexto: str = "") -> bool:
+    """Fala um comentário sozinha, se ninguém estiver falando e você não estiver no meio de uma frase.
+    esperar: segundos que ela aguarda a vez (mensagens não se perdem só porque ela estava falando).
+    Depois do palpite, ela escuta sua resposta por ESPERA_PALPITE segundos sem precisar do nome;
+    se você não responder, volta a dormir."""
+    global _ativa_ate
+    if os.getenv("ASSISTENTE_COMENTAR_EM_VOZ", "1").strip() == "0" or _pausada():
+        return False
+    fim = time.time() + esperar
+    while MIC and MIC.capturando and time.time() < fim:
+        time.sleep(0.5)
     if MIC and MIC.capturando:
-        return
-    if not _fala_lock.acquire(blocking=False):
-        return
+        return False
+    if not _fala_lock.acquire(timeout=max(0.01, fim - time.time())):
+        return False
     anterior = AVATAR._estado if AVATAR else None
     try:
         print(f"{NOME} (sozinha): {texto}")
@@ -1786,6 +1856,11 @@ def _falar_comentario(texto: str) -> None:
         parar = _calar.is_set
         if not (voz.configurada() and falar_elevenlabs(texto, parar)):
             (falar_celular if NO_CELULAR else falar_pc)(texto, parar)
+        # fica na conversa: se você responder, ela sabe do que você está falando
+        global _ultimo_comentario
+        _ultimo_comentario = (time.time(), f"{contexto + ' ' if contexto else ''}Você disse: {texto}")
+        if MODO_CHAMAR and not _calar.is_set():
+            _ativa_ate = max(_ativa_ate, time.time() + ESPERA_PALPITE)
     except Exception as e:
         print(f"  [comentário] {e}")
     finally:
@@ -1794,6 +1869,7 @@ def _falar_comentario(texto: str) -> None:
         if AVATAR and anterior:
             AVATAR.estado(anterior)
         _fala_lock.release()
+    return True
 
 
 def _reagir_ao_celular() -> None:
@@ -1803,6 +1879,9 @@ def _reagir_ao_celular() -> None:
     while True:
         tipo, dados = SENTIDOS.eventos.get()
         try:
+            if tipo == "mensagem":
+                _ler_mensagens(dados)
+                continue
             cara, frase, desc = sentidos.descrever(tipo, dados)
             print(f"  [percebi] {desc}")
             if AVATAR:
@@ -1831,6 +1910,36 @@ def _reagir_ao_celular() -> None:
             _falar_comentario(texto)
         except Exception as e:
             print(f"  [reação] {e}")
+
+
+def _ler_mensagens(primeira: dict) -> None:
+    """Chegou mensagem: junta as que chegarem em seguida, lê em voz alta e dá um palpite."""
+    if _pausada():
+        return
+    msgs = [primeira]
+    fim = time.time() + 4
+    while time.time() < fim:  # várias mensagens seguidas viram uma fala só
+        try:
+            tipo, dados = SENTIDOS.eventos.get(timeout=max(0.1, fim - time.time()))
+        except queue.Empty:
+            break
+        if tipo == "mensagem":
+            msgs.append(dados)
+        else:
+            SENTIDOS.eventos.put((tipo, dados))
+            break
+    linhas = [f"- {m.get('app')}, de {m.get('titulo')}: \"{m.get('texto')}\"" for m in msgs[-6:]]
+    desc = "\n".join(linhas)
+    print(f"  [mensagem] " + desc.replace("\n", "\n  [mensagem] "))
+    if AVATAR:
+        AVATAR.reagir("notificacao", 3)
+    texto = _comentario(desc, PEDIDO_MENSAGEM, 400)
+    if not texto:  # sem cérebro agora: pelo menos lê
+        m = msgs[-1]
+        texto = f"Mensagem no {m.get('app')}, de {m.get('titulo')}: {m.get('texto')}"[:300]
+    if AVATAR:
+        AVATAR.dizer(texto, 10)
+    _falar_comentario(texto, esperar=60, contexto="li para ele as mensagens que chegaram:\n" + desc)
 
 
 SIM = re.compile(r"\b(sim|confirmo|confirma|pode|manda|isso|claro|bora|ok|beleza|faz|liga)\b")

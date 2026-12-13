@@ -96,7 +96,7 @@ class MainActivity : ComponentActivity() {
         ligarOuvido()  // o Android só deixa ligar o microfone com o app na tela
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         ligarOuvido()
     }

@@ -54,7 +54,8 @@ uma marcação por ação (não é lida em voz alta). Na fala, diga em poucas pa
 <acao>lanterna: liga</acao> ou <acao>lanterna: desliga</acao>
 <acao>volume: 0 a 100</acao>
 <acao>brilho: 0 a 100</acao>
-<acao>whatsapp: número com DDD (ou vazio) | mensagem</acao>   abre a conversa com o texto pronto; ele aperta enviar
+<acao>whatsapp: nome do contato ou número (ou vazio) | mensagem</acao>   abre a conversa com o texto pronto; ele aperta enviar
+<acao>contato: nome</acao>                     procura a pessoa nos contatos dele (nome e número)
 <acao>copiar: texto</acao>                     coloca na área de transferência
 <acao>ler_copiado</acao>                       lê o que está copiado
 <acao>bateria</acao>
@@ -95,7 +96,7 @@ PERGUNTAR = None  # o assistente põe aqui a função que pergunta por voz (text
 # o resultado destas volta para o cérebro, que responde em cima dele
 PARA_O_CEREBRO = {"pesquisar_web", "ler_site", "rede_info", "ping", "dns", "rota", "dispositivos_rede", "portas",
                   "ver_imagem", "tirar_foto", "terminal", "celular", "aprender_tarefa", "habilidades_celular",
-                  "instalar_skill", "listar_skills"}
+                  "instalar_skill", "listar_skills", "contato"}
 # comandos que ela nunca roda, nem com confirmação (destroem o celular ou o Termux)
 PROIBIDOS = [r"rm\s+-[a-z]*r[a-z]*f?\s+(/|~|\$HOME|\$PREFIX)(\s|/?$|/\*)", r":\(\)\s*\{.*\};\s*:", r"\bmkfs\b",
              r"\bdd\b.*\bof=/dev/", r">\s*/dev/(sd|block|mmc)", r"\bchmod\s+-R\s+000\s+(/|~)"]
@@ -157,7 +158,9 @@ def extrair(texto: str) -> tuple[str, list[tuple[str, list[str]]]]:
     return TAG_ACAO.sub("", texto).strip(), pedidos
 
 
-def descrever(nome: str, args: list[str]) -> str:
+def descrever(nome: str, args: list[str], quem: str = "") -> str:
+    if quem and args:
+        args = [f"{quem}, final {re.sub(r'[^0-9]', '', args[0])[-4:]}"] + args[1:]
     if nome == "ligar":
         return f"ligar para {args[0] if args else '?'}"
     if nome == "terminal":
@@ -223,19 +226,141 @@ def _volume_max() -> int:
     return 15
 
 
-def _numero_do_contato(alvo: str) -> str | None:
-    if re.fullmatch(r"[\d\s()+-]{8,}", alvo):
-        return re.sub(r"[^\d+]", "", alvo)
-    _, saida = _rodar(["termux-contact-list"], tempo=30)
+# ---------------- contatos ----------------
+_contatos_cache: tuple = (0.0, [])
+_ultimo_erro_contatos = ""
+_PALAVRAS_SOLTAS = {"o", "a", "os", "as", "meu", "minha", "meus", "minhas", "pro", "pra", "para", "pa", "ao", "à",
+                    "do", "da", "de", "contato", "numero", "número", "zap", "whatsapp", "no", "na", "seu", "sua"}
+
+
+def _limpar_numero(numero: str) -> str:
+    n = re.sub(r"[^\d+]", "", numero or "")
+    if n.startswith("+"):
+        return n
+    n = n.lstrip("0")
+    if len(n) in (12, 13) and not n.startswith("55"):  # 0 + operadora (ex.: 015 63 9xxxx): tira a operadora
+        n = n[2:]
+    return n
+
+
+def contatos() -> list[dict]:
+    """[{nome, numero}] da agenda do celular (guarda 10 min para não pedir toda hora)."""
+    global _contatos_cache, _ultimo_erro_contatos
+    import time
+    quando, lista = _contatos_cache
+    if lista and time.time() - quando < 600:
+        return lista
+    cod, saida = _rodar(["termux-contact-list"], tempo=40)
     try:
-        contatos = json.loads(saida)
+        dados = json.loads(saida)
     except ValueError:
+        _ultimo_erro_contatos = (saida or "").strip()[:120]
+        return lista
+    lista, vistos = [], set()
+    for c in dados if isinstance(dados, list) else []:
+        nome, numero = (c.get("name") or "").strip(), _limpar_numero(c.get("number", ""))
+        if nome and numero and (nome, numero[-8:]) not in vistos:
+            vistos.add((nome, numero[-8:]))
+            lista.append({"nome": nome, "numero": numero})
+    _contatos_cache = (time.time(), lista)
+    return lista
+
+
+def buscar_contatos(alvo: str, limite: int = 5) -> list[dict]:
+    """Acha a pessoa pelo nome do jeito que ele fala ("minha mãe", "o joão", "joao silva", "Jãozinho")."""
+    import difflib
+    palavras = [w for w in re.findall(r"\w+", sem_acento(alvo)) if w not in _PALAVRAS_SOLTAS]
+    if not palavras:
+        return []
+    procura = " ".join(palavras)
+    pontos = []
+    for c in contatos():
+        nome = sem_acento(c["nome"])
+        partes = re.findall(r"\w+", nome)
+        if nome == procura:
+            p = 100
+        elif all(any(pt.startswith(w) for pt in partes) for w in palavras):
+            p = 80 + (5 if partes and partes[0].startswith(palavras[0]) else 0)
+        elif procura in nome:
+            p = 60
+        else:
+            r = max([difflib.SequenceMatcher(None, procura, nome).ratio()]
+                    + [difflib.SequenceMatcher(None, w, pt).ratio() for w in palavras for pt in partes])
+            p = int(r * 70) if r >= 0.8 else 0
+        if p:
+            pontos.append((p, c))
+    pontos.sort(key=lambda x: -x[0])
+    if pontos and pontos[0][0] == 100:
+        pontos = [x for x in pontos if x[0] == 100]
+    return [c for _, c in pontos[:limite]]
+
+
+def _escolher_contato(alvo: str) -> dict | None:
+    """Um contato só: se tiver mais de um com esse nome, pergunta qual."""
+    achados = buscar_contatos(alvo)
+    if len({c["nome"] for c in achados}) <= 1 and achados:
+        if len(achados) > 1 and PERGUNTAR:  # mesmo nome com 2 números
+            finais = " ou ".join(f"final {c['numero'][-4:]}" for c in achados[:3])
+            resp = sem_acento(PERGUNTAR(f"{achados[0]['nome']} tem mais de um número: {finais}. Qual?", "escolher"))
+            for c in achados:
+                if c["numero"][-4:] in re.sub(r"\D", "", resp):
+                    return c
+            if re.search(r"\b(segund|2|dois)", resp) and len(achados) > 1:
+                return achados[1]
+        return achados[0]
+    if not achados:
         return None
-    procura = sem_acento(alvo)
-    for c in contatos:
-        if procura and procura in sem_acento(c.get("name", "")):
-            return re.sub(r"[^\d+]", "", c.get("number", ""))
+    if not PERGUNTAR:
+        return achados[0]
+    nomes = [c["nome"] for c in achados[:4]]
+    resp = sem_acento(PERGUNTAR(f"Achei {', '.join(nomes[:-1])} e {nomes[-1]}. Qual deles?", "escolher"))
+    if re.search(r"\b(nenhum|cancela|nao)\b", resp):
+        return None
+    ordem = {"primeir": 0, "1": 0, "um": 0, "segund": 1, "2": 1, "dois": 1, "terceir": 2, "3": 2, "quart": 3, "4": 3}
+    for c in achados[:4]:
+        if any(len(w) > 2 and w in resp for w in re.findall(r"\w+", sem_acento(c["nome"]))
+               if w not in sem_acento(alvo)):
+            return c
+    for k, i in ordem.items():
+        if re.search(rf"\b{k}", resp) and i < len(achados):
+            return achados[i]
+    for c in achados:  # repetiu o nome completo
+        if sem_acento(c["nome"]) in resp:
+            return c
     return None
+
+
+def _numero_do_contato(alvo: str) -> str | None:
+    if re.fullmatch(r"[\d\s()+-]{8,}", alvo or ""):
+        return _limpar_numero(alvo)
+    c = _escolher_contato(alvo)
+    if c:
+        print(f"  [contato] {alvo} -> {c['nome']} ({c['numero']})")
+        return c["numero"]
+    return None
+
+
+def resolver_contato(nome: str, args: list[str]) -> tuple[list[str], str, str]:
+    """Antes de confirmar: troca o nome pelo número da agenda. Devolve (args, nome achado, erro)."""
+    if nome not in ("ligar", "sms", "whatsapp") or not args or not args[0].strip():
+        return args, "", ""
+    if re.fullmatch(r"[\d\s()+-]{8,}", args[0]):
+        return args, "", ""
+    c = _escolher_contato(args[0])
+    if not c:
+        if buscar_contatos(args[0]):  # achou, mas ele cancelou ou não deu para entender qual
+            return args, "", "Tá, não fiz nada."
+        return args, "", _sem_contato(args[0])
+    print(f"  [contato] {args[0]} -> {c['nome']} ({c['numero']})")
+    return [c["numero"]] + args[1:], c["nome"], ""
+
+
+def _sem_contato(alvo: str) -> str:
+    if not contatos():
+        return ("Não consegui ler seus contatos. Dê ao Termux a permissão de Contatos "
+                "(Ajustes > Apps > Termux > Permissões > Contatos) e rode termux-contact-list uma vez."
+                + (f" ({_ultimo_erro_contatos})" if _ultimo_erro_contatos else ""))
+    return f"Não achei ninguém chamado {alvo} nos seus contatos."
 
 
 def _numero(texto: str, padrao: int = 0) -> int:
@@ -310,8 +435,18 @@ def executar(nome: str, args: list[str], falar_depois=None) -> str:
             cod, saida = _rodar(["termux-brightness", str(round(pct / 100 * 255))])
             return "" if cod == 0 and "error" not in saida.lower() else \
                 "Não consegui mudar o brilho. Dê ao Termux:API a permissão de alterar configurações do sistema."
+        if nome == "contato":
+            achados = buscar_contatos(a0, 8)
+            if not achados:
+                return _sem_contato(a0)
+            return "Contatos encontrados: " + "; ".join(f"{c['nome']}: {c['numero']}" for c in achados)
         if nome == "whatsapp":
-            numero = re.sub(r"[^\d]", "", a0)
+            numero = ""
+            if a0.strip():
+                numero = _numero_do_contato(a0) or ""
+                if not numero:
+                    return _sem_contato(a0)
+            numero = re.sub(r"[^\d]", "", numero)
             if numero and len(numero) <= 11:
                 numero = "55" + numero  # Brasil
             _url(f"https://wa.me/{numero}?text=" + urllib.parse.quote(a1))
@@ -431,13 +566,13 @@ def executar(nome: str, args: list[str], falar_depois=None) -> str:
         if nome == "ligar":
             numero = _numero_do_contato(a0)
             if not numero:
-                return f"Não achei o número de {a0}."
+                return _sem_contato(a0)
             _rodar(["termux-telephony-call", numero])
             return ""
         if nome == "sms":
             numero = _numero_do_contato(a0)
             if not numero:
-                return f"Não achei o número de {a0}."
+                return _sem_contato(a0)
             cod, saida = _rodar(["termux-sms-send", "-n", numero], entrada=a1)
             return "Mensagem enviada." if cod == 0 else f"O SMS falhou: {saida[:80]}"
     except Exception as e:  # nunca derruba a conversa

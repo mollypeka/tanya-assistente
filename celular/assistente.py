@@ -45,7 +45,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
-VERSAO = "2026.12.13-chamar"
+VERSAO = "2026.12.13-contatos"
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
 CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,tânya,tanja,tanha,degurechaff").split(",")]
 
@@ -1969,12 +1969,18 @@ def fazer_acoes(modo_texto: bool, apertar_enter: bool, nivel: int = 0) -> None:
     PENDENTES.clear()
     for nome, args in pedidos:
         print(f"  [ação] {nome} {' | '.join(args)}")
+        args, quem, erro = acoes.resolver_contato(nome, args)  # "liga pra Maria" -> número da agenda
+        if erro:
+            falar(erro)
+            continue
+        if quem and nome == "whatsapp":
+            falar(f"Abrindo a conversa com {quem}.")
         if nome in acoes.PERIGOSAS:
             if nome == "terminal":  # o comando aparece na tela; ela só pergunta
                 print(f"\n  [comando que ela quer rodar]\n    $ {' | '.join(args)}\n")
                 falar("Posso rodar o comando que está na tela? Diz sim ou não.")
             else:
-                falar(f"Confirma: {acoes.descrever(nome, args)}?")
+                falar(f"Confirma: {acoes.descrever(nome, args, quem)}?")
             try:
                 if modo_texto:
                     resposta = input("Você: ")

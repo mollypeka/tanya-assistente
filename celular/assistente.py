@@ -682,13 +682,90 @@ def pensar_compat(pedido: str) -> str:
     )
 
 
+# ------------------------------ VÁRIAS IAs GRÁTIS (revezamento) ------------------------------
+# Quando uma chega no limite do plano grátis, ela passa para a próxima. Cada uma só entra se a chave existir.
+#   nome, variável da chave, endereço (compatível com OpenAI), preferência de modelos (o 1º que existir)
+PROVEDORES = [
+    ("Groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1", ["llama-3.3-70b", "gpt-oss-120b", "qwen", "70b"]),
+    ("Cerebras", "CEREBRAS_API_KEY", "https://api.cerebras.ai/v1", ["gpt-oss-120b", "llama-3.3-70b", "qwen", "llama"]),
+    ("Mistral", "MISTRAL_API_KEY", "https://api.mistral.ai/v1", ["mistral-large-latest", "mistral-medium", "mistral-small-latest"]),
+    ("GitHub Models", "GITHUB_MODELS_TOKEN", "https://models.github.ai/inference", ["openai/gpt-4.1-mini", "openai/gpt-4o-mini"]),
+    ("NVIDIA", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1", ["llama-3.3-70b", "nemotron", "llama"]),
+]
+_modelo_provedor: dict = {}
+_provedor_esgotado: dict = {}  # nome -> até quando descansar (passou do limite)
+
+
+def provedores_ativos() -> list:
+    return [p for p in PROVEDORES if os.getenv(p[1], "").strip()]
+
+
+def _modelo_de(nome: str, base: str, chave: str, prefs: list) -> str:
+    if nome in _modelo_provedor:
+        return _modelo_provedor[nome]
+    escolhido = os.getenv(f"{nome.split()[0].upper()}_MODELO", "").strip()
+    if not escolhido:
+        try:
+            import httpx
+
+            ids = [m.get("id", "") for m in httpx.get(f"{base}/models", headers={"Authorization": f"Bearer {chave}"},
+                                                      timeout=20).json().get("data", [])]
+            escolhido = next((i for p in prefs for i in ids if p in i.lower()), ids[0] if ids else "")
+        except Exception:
+            escolhido = ""
+    escolhido = escolhido or prefs[0]
+    _modelo_provedor[nome] = escolhido
+    print(f"  [cérebro] {nome}: modelo {escolhido}")
+    return escolhido
+
+
+def pedir_provedor(prov: tuple, mensagens: list) -> str:
+    import httpx
+
+    nome, var, base, prefs = prov
+    if time.time() < _provedor_esgotado.get(nome, 0):
+        raise FalhaCerebro(f"{nome} está descansando do limite.")
+    chave = os.getenv(var, "").strip()
+    modelo = _modelo_de(nome, base, chave, prefs)
+    try:
+        r = httpx.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {chave}"},
+                       json={"model": modelo, "messages": mensagens, "max_tokens": 1500}, timeout=90)
+    except httpx.HTTPError as e:
+        raise FalhaCerebro(f"Sem conexão com {nome}: {e}")
+    if r.status_code == 200:
+        try:
+            texto = r.json()["choices"][0]["message"].get("content") or ""
+        except (KeyError, IndexError, ValueError):
+            texto = ""
+        if texto.strip():
+            return texto
+        raise FalhaCerebro(f"{nome} respondeu vazio.")
+    print(f"  [cérebro] {nome} {r.status_code}: {r.text[:200]}")
+    if r.status_code == 429:
+        _provedor_esgotado[nome] = time.time() + 15 * 60  # deixa ele descansar 15 min
+    if r.status_code == 404:
+        _modelo_provedor.pop(nome, None)
+    raise FalhaCerebro(f"{nome} não respondeu ({r.status_code}).")
+
+
+def _pensar_com(prov: tuple):
+    def pensar_x(pedido: str) -> str:
+        return pedir_provedor(prov, [{"role": "system", "content": sistema_atual}] + historico_compat[-20:]
+                              + [{"role": "user", "content": pedido}])
+    return pensar_x
+
+
 def cerebros() -> list:
-    """Ordem de tentativa: Gemini (grátis) > outra IA (OpenRouter grátis) > Claude (pago)."""
+    """Ordem: Gemini > Groq > Cerebras > Mistral > GitHub > NVIDIA > OpenRouter > Claude (pago).
+    Se uma IA passar do limite, a próxima assume sozinha."""
     lista = []
-    if usa_gemini():
+    if usa_gemini() and time.time() >= _provedor_esgotado.get("Gemini", 0):
         lista.append(("Gemini", pensar_gemini))
+    lista += [(p[0], _pensar_com(p)) for p in provedores_ativos()]
     if usa_compat():
-        lista.append(("outra IA", pensar_compat))
+        lista.append(("OpenRouter", pensar_compat))
+    if usa_gemini() and ("Gemini", pensar_gemini) not in lista:
+        lista.append(("Gemini", pensar_gemini))  # descansando, mas fica como última tentativa
     return lista or [("Claude", pensar_claude)]
 
 
@@ -770,6 +847,11 @@ def pensar_sozinha(sistema: str, pedido: str) -> str | None:
             r, _ = chamar_gemini(sistema, [passo])
             if r is not None and r.status_code == 200 and textos_gemini(r):
                 return textos_gemini(r)
+        for prov in provedores_ativos():
+            try:
+                return pedir_provedor(prov, [{"role": "system", "content": sistema}, {"role": "user", "content": pedido}])
+            except FalhaCerebro:
+                continue
         if usa_compat():
             return pedir_compat([{"role": "system", "content": sistema}, {"role": "user", "content": pedido}])
         if usa_gemini():
@@ -834,6 +916,7 @@ def pensar_gemini(fala: str) -> str:
     if r is None or r.status_code != 200:
         codigo = r.status_code if r is not None else 0
         if codigo == 429:
+            _provedor_esgotado["Gemini"] = time.time() + 15 * 60
             raise FalhaCerebro("Atingi o limite grátis do Google por agora, Comandante. Tente mais tarde.")
         if codigo in (400, 401, 403) and ("key" in r.text.lower() or "chave" in r.text.lower() or codigo != 400):
             print("  [chave] A chave do Gemini foi recusada. Crie outra em aistudio.google.com"
@@ -1385,7 +1468,7 @@ def main() -> None:
             print("  [microfone] usando o jeito antigo: Enter + reconhecimento do Android")
     if url_cerebro():
         print(f"  [cérebro] servidor: {url_cerebro()}")
-    elif usa_gemini() or usa_compat():
+    elif usa_gemini() or usa_compat() or provedores_ativos():
         print(f"  [cérebro] ordem: {' > '.join(n for n, _ in cerebros())}")
         if "sua-chave" in os.getenv("GEMINI_API_KEY", "") + chave_compat():
             print("  [chave] Você deixou o texto de exemplo 'sua-chave'. Troque pela chave de verdade.")

@@ -38,6 +38,10 @@ def rodar(versao: str) -> None:
     _ok(bool(os.getenv("GEMINI_API_KEY", "").strip()), "GEMINI_API_KEY (cérebro, ouvido, olhos, pesquisa)",
         "echo 'export GEMINI_API_KEY=\"sua chave\"' >> ~/.bashrc && source ~/.bashrc")
     _ok(bool(os.getenv("FISH_API_KEY", "").strip()), "FISH_API_KEY (voz do Fish Audio)", "opcional")
+    for nome, var in (("Groq (cérebro reserva + ouvido Whisper)", "GROQ_API_KEY"), ("Cerebras", "CEREBRAS_API_KEY"),
+                      ("Mistral", "MISTRAL_API_KEY"), ("GitHub Models", "GITHUB_MODELS_TOKEN"),
+                      ("NVIDIA", "NVIDIA_API_KEY"), ("OpenRouter", "OPENROUTER_API_KEY")):
+        _ok(bool(os.getenv(var, "").strip()), f"{var} ({nome})", "opcional: mais uma IA no revezamento")
 
     print("\nInternet:")
     try:

@@ -450,8 +450,32 @@ def transcrever(pcm: bytes, modelos: list[str]) -> str | None:
     if mime == "audio/ogg" and all(" 400" in e or ": 400" in e for e in erros):
         _ogg_ok = False  # o Gemini não aceitou o áudio comprimido: tenta em WAV
         return transcrever(pcm, modelos)
+    texto = transcrever_groq(dados, mime)  # Gemini no limite: o Whisper do Groq (grátis) ouve
+    if texto is not None:
+        return texto
     print("  [ouvido Gemini] falhou: " + " | ".join(erros)[:600])
     return None
+
+
+def transcrever_groq(dados: bytes, mime: str) -> str | None:
+    chave = os.getenv("GROQ_API_KEY", "").strip()
+    if not chave:
+        return None
+    import httpx
+
+    nome = "fala.ogg" if mime == "audio/ogg" else "fala.wav"
+    try:
+        r = cliente().post("https://api.groq.com/openai/v1/audio/transcriptions",
+                           headers={"Authorization": f"Bearer {chave}"},
+                           files={"file": (nome, dados, mime)},
+                           data={"model": "whisper-large-v3", "language": "pt", "response_format": "json"})
+    except httpx.HTTPError as e:
+        print(f"  [ouvido Groq] sem conexão: {e}")
+        return None
+    if r.status_code != 200:
+        print(f"  [ouvido Groq] {r.status_code}: {r.text[:150]}")
+        return None
+    return (r.json().get("text") or "").strip()
 
 
 def testar(modelos: list[str]) -> None:

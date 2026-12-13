@@ -486,7 +486,8 @@ def ultima_reflexao() -> str:
 # ------------------------------ CÉREBRO ------------------------------
 # Grátis: Gemini (Google), se a variável GEMINI_API_KEY existir.
 # Pago: Claude (Anthropic), se não houver chave do Gemini.
-GEMINI_MODELOS = [os.getenv("ASSISTENTE_GEMINI_MODELO", "gemini-4-hydrogen"), "gemini-3.5-flash-lite"]
+# o flash-lite tem muito mais pedidos grátis por dia (o hydrogen só ~20): ele vem primeiro
+GEMINI_MODELOS = [os.getenv("ASSISTENTE_GEMINI_MODELO", "gemini-3.5-flash-lite"), "gemini-4-hydrogen"]
 
 
 def usa_gemini() -> bool:
@@ -765,6 +766,9 @@ def pedir_provedor(prov: tuple, mensagens: list) -> str:
     print(f"  [cérebro] {nome} {r.status_code}: {r.text[:200]}")
     if r.status_code == 429:
         _provedor_esgotado[nome] = time.time() + 15 * 60  # deixa ele descansar 15 min
+    if r.status_code in (401, 402, 403):  # chave recusada ou plano não ativado: nem tenta de novo por 6 h
+        _provedor_esgotado[nome] = time.time() + 6 * 3600
+        print(f"  [cérebro] {nome}: chave recusada ou plano grátis não ativado no site (erro {r.status_code})")
     if r.status_code == 404:
         _modelo_provedor.pop(nome, None)
     raise FalhaCerebro(f"{nome} não respondeu ({r.status_code}).")

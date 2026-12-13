@@ -167,7 +167,9 @@ class Sentidos:
         if atual is None:
             return
         atual = atual.strip()
-        if not primeira and atual and atual != self._copiado:
+        comando = re.match(r"^\s*(unzip|pkill|pkg|apt|pip|echo|sed|termux-|cd |tanya|git|curl|wget|python|bash|export|source)", atual or "") \
+            or "&&" in (atual or "")
+        if not primeira and atual and atual != self._copiado and not comando:
             self.emitir("copiou", texto=atual[:300])
         self._copiado = atual
 

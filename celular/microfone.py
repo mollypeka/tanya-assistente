@@ -181,7 +181,7 @@ class Microfone:
             ["ffmpeg", "-loglevel", "error", "-fflags", "nobuffer", "-probesize", "32",
              "-analyzeduration", "0", "-f", "amr", "-i", "pipe:0",
              "-f", "s16le", "-ac", "1", "-ar", str(TAXA), "-flush_packets", "1", "pipe:1"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,  # sem "Broken pipe" ao fechar
         )
         self._fim.clear()
         threading.Thread(target=self._alimentar, daemon=True).start()

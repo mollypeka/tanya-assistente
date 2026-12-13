@@ -45,7 +45,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
-VERSAO = "2026.12.13-evolui"
+VERSAO = "2026.12.13-pro"
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
 CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,tânya,tanja,tanha,degurechaff").split(",")]
 
@@ -829,6 +829,39 @@ def _pensar_com(prov: tuple):
     return pensar_x
 
 
+# ---------------- Claude Pro (pela assinatura, sem API) ----------------
+# Usa o Claude Code oficial instalado no Termux (npm i -g @anthropic-ai/claude-code; depois "claude" e login).
+# Uso por programa (claude -p) gasta um crédito mensal separado do Pro, do tamanho da assinatura; quando acaba,
+# ela pula para a próxima IA. IA_CLAUDE_PRO=0 desliga; IA_CLAUDE_MODELO=haiku|sonnet (haiku gasta bem menos).
+def usa_claude_pro() -> bool:
+    return (os.getenv("IA_CLAUDE_PRO", "1").strip() != "0" and bool(shutil.which("claude"))
+            and time.time() >= _provedor_esgotado.get("Claude Pro", 0))
+
+
+def pedir_claude_pro(sistema: str, conversa: list) -> str:
+    texto = "\n\n".join(("Comandante: " if m["role"] == "user" else "Você: ") + m["content"] for m in conversa)
+    cmd = ["claude", "-p", "--model", os.getenv("IA_CLAUDE_MODELO", "haiku"), "--max-turns", "1",
+           "--output-format", "text", "--system-prompt", sistema]
+    try:
+        r = subprocess.run(cmd, input=texto, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=int(os.getenv("IA_CLAUDE_TEMPO", "60") or 60))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise FalhaCerebro(f"Claude Pro não respondeu: {e}")
+    saida = (r.stdout or "").strip()
+    if r.returncode == 0 and saida:
+        return saida
+    erro = (r.stderr or r.stdout or "").strip()[:200]
+    print(f"  [cérebro] Claude Pro: {erro}")
+    baixo = erro.lower()
+    if any(x in baixo for x in ("limit", "credit", "usage", "quota", "login", "auth", "401", "403")):
+        _provedor_esgotado["Claude Pro"] = time.time() + 3 * 3600  # limite/crédito acabou ou falta login
+    raise FalhaCerebro(f"Claude Pro falhou: {erro}")
+
+
+def pensar_claude_pro(pedido: str) -> str:
+    return pedir_claude_pro(sistema_atual, historico_compat[-8:] + [{"role": "user", "content": pedido}])
+
+
 def cerebros() -> list:
     """Ordem: Gemini > Groq > Cerebras > Mistral > GitHub > NVIDIA > OpenRouter > Claude (pago).
     Se uma IA passar do limite, a próxima assume sozinha."""
@@ -836,6 +869,11 @@ def cerebros() -> list:
     gemini_depois = os.getenv("IA_GEMINI_POR_ULTIMO", "0").strip() == "1"
     if usa_gemini() and not gemini_depois and time.time() >= _provedor_esgotado.get("Gemini", 0):
         lista.append(("Gemini", pensar_gemini))
+    claude_primeiro = os.getenv("IA_CLAUDE_PRIMEIRO", "0").strip() == "1"
+    if usa_claude_pro() and claude_primeiro:
+        lista.insert(0, ("Claude Pro", pensar_claude_pro))
+    elif usa_claude_pro():
+        lista.append(("Claude Pro", pensar_claude_pro))
     lista += [(p[0], _pensar_com(p)) for p in provedores_ativos()]
     if usa_compat():
         lista.append(("OpenRouter", pensar_compat))
@@ -917,7 +955,7 @@ def refletir() -> None:
     print("  [cérebro] reflexão guardada.")
 
 
-def pensar_sozinha(sistema: str, pedido: str, max_tokens: int = 800) -> str | None:
+def pensar_sozinha(sistema: str, pedido: str, max_tokens: int = 800, usar_pro: bool = False) -> str | None:
     """Uma pergunta avulsa ao cérebro, fora da conversa (usada na reflexão)."""
     try:
         if usa_gemini() and time.time() >= _provedor_esgotado.get("Gemini", 0):
@@ -927,6 +965,11 @@ def pensar_sozinha(sistema: str, pedido: str, max_tokens: int = 800) -> str | No
                 _provedor_esgotado["Gemini"] = time.time() + (3 * 3600 if "per day" in r.text.lower() else 15 * 60)
             if r is not None and r.status_code == 200 and textos_gemini(r):
                 return textos_gemini(r)
+        if usar_pro and usa_claude_pro():  # comentários soltos não gastam o crédito do Pro
+            try:
+                return pedir_claude_pro(sistema, [{"role": "user", "content": pedido}])
+            except FalhaCerebro:
+                pass
         for prov in provedores_ativos():
             try:
                 return pedir_provedor(prov, [{"role": "system", "content": sistema}, {"role": "user", "content": pedido}],
@@ -1635,7 +1678,7 @@ def main() -> None:
     preparar_cofre()
     aprendizado.configurar(COFRE, pensar_sozinha, guardar_no_cerebro, montar_sistema)
     acoes.COFRE = COFRE
-    acoes.PENSAR = pensar_sozinha
+    acoes.PENSAR = lambda s, p, m=800: pensar_sozinha(s, p, m, usar_pro=True)
     if nuvem.iniciar(COFRE):  # cópia do cérebro no Google Drive (se o rclone estiver configurado)
         print(f"  [nuvem] cérebro sincronizado com {nuvem.destino()}")
     print(f"  [cérebro] cofre do Obsidian: {COFRE}")

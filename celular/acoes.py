@@ -80,6 +80,10 @@ uma marcação por ação (não é lida em voz alta). Na fala, diga em poucas pa
 <acao>habilidades_celular</acao>                lista o que você já sabe fazer no celular
 <acao>instalar_skill: link ou arquivo | nome (opcional)</acao>  instala uma skill (link do GitHub, .md, .zip/.skill ou arquivo da pasta Download)
 <acao>listar_skills</acao>   <acao>remover_skill: nome</acao>
+<acao>buscar_pacote: assunto ou nome</acao>     procura pacotes do Termux (pkg) e do Python (pip) e você recebe a lista
+<acao>instalar: pkg|pip|npm | nome do pacote</acao>   instala (ele confirma antes). Ex.: <acao>instalar: pkg | nmap</acao>
+<acao>melhorar_se: o que mudar em você</acao>     você muda o SEU PRÓPRIO código (ele vê a diferença e confirma;
+   dá para desfazer). Use quando ele pedir para você melhorar, ganhar uma função nova ou corrigir um defeito seu.
 <acao>terminal: comando</acao>                 roda um comando no Termux dele (ele SEMPRE confirma antes) e você recebe a saída
    Use para instalar pacotes (pkg install -y ..., pip install ...), ver arquivos, rodar scripts, checar o sistema,
    mexer em projetos dele. INSTALAR O QUE ELE PEDIR É NORMAL E PERMITIDO: não recuse instalação de pacote.
@@ -90,13 +94,14 @@ Para notícias, preços, clima, resultados ou qualquer coisa atual, use pesquisa
 Ferramentas de rede só na rede dele (endereços locais); nunca escaneie, invada ou ataque redes ou aparelhos de terceiros.
 Só use quando ele pedir ou quando for claramente útil. Nunca invente número de telefone."""
 
-PERIGOSAS = {"ligar", "sms", "terminal"}
+PERIGOSAS = {"ligar", "sms", "terminal", "instalar"}
+PENSAR = None     # o assistente põe aqui pensar_sozinha(sistema, pedido, max_tokens) (para ela se melhorar)
 COFRE = None      # o assistente põe aqui a pasta do cofre (para as skills)
 PERGUNTAR = None  # o assistente põe aqui a função que pergunta por voz (texto, tipo) -> resposta
 # o resultado destas volta para o cérebro, que responde em cima dele
 PARA_O_CEREBRO = {"pesquisar_web", "ler_site", "rede_info", "ping", "dns", "rota", "dispositivos_rede", "portas",
                   "ver_imagem", "tirar_foto", "terminal", "celular", "aprender_tarefa", "habilidades_celular",
-                  "instalar_skill", "listar_skills", "contato"}
+                  "instalar_skill", "listar_skills", "contato", "buscar_pacote", "instalar"}
 # comandos que ela nunca roda, nem com confirmação (destroem o celular ou o Termux)
 PROIBIDOS = [r"rm\s+-[a-z]*r[a-z]*f?\s+(/|~|\$HOME|\$PREFIX)(\s|/?$|/\*)", r":\(\)\s*\{.*\};\s*:", r"\bmkfs\b",
              r"\bdd\b.*\bof=/dev/", r">\s*/dev/(sd|block|mmc)", r"\bchmod\s+-R\s+000\s+(/|~)"]
@@ -165,6 +170,9 @@ def descrever(nome: str, args: list[str], quem: str = "") -> str:
         return f"ligar para {args[0] if args else '?'}"
     if nome == "terminal":
         return f"rodar no terminal: {' | '.join(args)}"
+    if nome == "instalar":
+        ger, pac = _instalador(args)
+        return f"instalar {pac} com {ger}"
     if nome == "sms":
         return f"mandar SMS para {args[0] if args else '?'}: {args[1] if len(args) > 1 else ''}"
     return nome
@@ -355,6 +363,42 @@ def resolver_contato(nome: str, args: list[str]) -> tuple[list[str], str, str]:
     return [c["numero"]] + args[1:], c["nome"], ""
 
 
+_PACOTE_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+@/=<>-]*( [A-Za-z0-9][A-Za-z0-9._+@/=<>-]*){0,9}$")
+
+
+def _instalador(args: list[str]) -> tuple[str, str]:
+    ger = sem_acento(args[0]).strip() if args else "pkg"
+    pac = (args[1] if len(args) > 1 else "").strip()
+    if ger not in ("pkg", "apt", "pip", "pip3", "npm"):
+        ger, pac = "pkg", " ".join(a.strip() for a in args)
+    return ("pkg" if ger == "apt" else "pip" if ger == "pip3" else ger), pac
+
+
+def buscar_pacote(termo: str) -> str:
+    termo = re.sub(r"[^\w .+-]", "", termo).strip()
+    if not termo:
+        return "Faltou o que procurar."
+    partes = []
+    cod, saida = _rodar(["pkg", "search", termo], tempo=90) if shutil.which("pkg") else (127, "")
+    if cod == 0 and saida.strip():
+        nomes = re.findall(r"^([a-z0-9][\w.+-]*)/\S+\s+(\S+)", saida, flags=re.M)
+        descr = [l.strip() for l in saida.splitlines() if l.startswith("  ")]
+        itens = [f"{n} ({v}): {descr[i] if i < len(descr) else ''}" for i, (n, v) in enumerate(nomes[:15])]
+        partes.append("Pacotes do Termux (pkg install):\n" + ("\n".join(itens) or saida[:1500]))
+    try:
+        import httpx
+        for nome in dict.fromkeys([termo.replace(" ", "-"), termo.split()[0]]):
+            r = httpx.get(f"https://pypi.org/pypi/{nome}/json", timeout=15)
+            if r.status_code == 200:
+                info = r.json().get("info", {})
+                partes.append(f"Python (pip install {info.get('name')}): {info.get('summary', '')} (versão {info.get('version')})")
+    except Exception:
+        pass
+    if not partes:
+        return f"Não achei pacote com o nome {termo}. Pesquise na internet (pesquisar_web) o nome certo."
+    return "\n\n".join(partes)[:5000]
+
+
 def _sem_contato(alvo: str) -> str:
     if not contatos():
         return ("Não consegui ler seus contatos. Dê ao Termux a permissão de Contatos "
@@ -506,6 +550,21 @@ def executar(nome: str, args: list[str], falar_depois=None) -> str:
                 return f"$ {cmd}\n(código de saída {r.returncode})\n{saida[-5000:] or '(sem saída)'}"
             except subprocess.TimeoutExpired:
                 return f"$ {cmd}\n(passou de {tempo} segundos e eu parei)"
+        if nome == "buscar_pacote":
+            return buscar_pacote(" ".join(args))
+        if nome == "instalar":
+            ger, pac = _instalador(args)
+            if not pac or not _PACOTE_OK.match(pac):
+                return f"Nome de pacote estranho, não instalei: {pac}"
+            cmd = {"pkg": f"pkg install -y {pac}", "pip": f"pip install {pac}", "npm": f"npm install -g {pac}"}[ger]
+            if ger == "npm" and not shutil.which("npm"):
+                cmd = f"pkg install -y nodejs && {cmd}"
+            return executar("terminal", [cmd])
+        if nome == "melhorar_se":
+            import autoaperfeicoar
+            if not PENSAR or not PERGUNTAR:
+                return "Agora não consigo mexer no meu código."
+            return autoaperfeicoar.melhorar(" ".join(args), PENSAR, PERGUNTAR)
         if nome == "ver_imagem":
             import visao
             return visao.olhar(a0 or "ultima", a1)

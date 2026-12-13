@@ -45,7 +45,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
-VERSAO = "2026.12.13-ouvido2"
+VERSAO = "2026.12.13-evolui"
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
 CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,tânya,tanja,tanha,degurechaff").split(",")]
 
@@ -764,12 +764,13 @@ def _enxugar(mensagens: list) -> list:
     """As IAs reservas têm limite de tokens por minuto: manda menos histórico e textos mais curtos."""
     sistema = [m for m in mensagens if m["role"] == "system"]
     resto = [m for m in mensagens if m["role"] != "system"][-int(os.getenv("IA_HISTORICO", "8")):]
-    resto = [dict(m, content=(m["content"] if len(m["content"]) < 3000 else m["content"][:3000] + "..."))
-             for m in resto]
+    resto = [dict(m, content=(m["content"] if len(m["content"]) < 3000 or i == len(resto) - 1
+                              else m["content"][:3000] + "..."))
+             for i, m in enumerate(resto)]  # a última mensagem (o pedido de agora) vai inteira
     return sistema + resto
 
 
-def pedir_provedor(prov: tuple, mensagens: list) -> str:
+def pedir_provedor(prov: tuple, mensagens: list, max_tokens: int = 800) -> str:
     import httpx
 
     nome, var, base, prefs = prov
@@ -786,7 +787,7 @@ def pedir_provedor(prov: tuple, mensagens: list) -> str:
         tentados += 1
         try:
             r = httpx.post(f"{base}/chat/completions", headers=_cabecalho(chave),
-                           json={"model": modelo, "messages": mensagens, "max_tokens": 800}, timeout=90)
+                           json={"model": modelo, "messages": mensagens, "max_tokens": max_tokens}, timeout=90)
         except httpx.HTTPError as e:
             raise FalhaCerebro(f"Sem conexão com {nome}: {e}")
         if r.status_code == 200:
@@ -916,7 +917,7 @@ def refletir() -> None:
     print("  [cérebro] reflexão guardada.")
 
 
-def pensar_sozinha(sistema: str, pedido: str) -> str | None:
+def pensar_sozinha(sistema: str, pedido: str, max_tokens: int = 800) -> str | None:
     """Uma pergunta avulsa ao cérebro, fora da conversa (usada na reflexão)."""
     try:
         if usa_gemini() and time.time() >= _provedor_esgotado.get("Gemini", 0):
@@ -928,7 +929,8 @@ def pensar_sozinha(sistema: str, pedido: str) -> str | None:
                 return textos_gemini(r)
         for prov in provedores_ativos():
             try:
-                return pedir_provedor(prov, [{"role": "system", "content": sistema}, {"role": "user", "content": pedido}])
+                return pedir_provedor(prov, [{"role": "system", "content": sistema}, {"role": "user", "content": pedido}],
+                                      max_tokens)
             except FalhaCerebro:
                 continue
         if usa_compat():
@@ -1590,6 +1592,10 @@ def main() -> None:
                 print(skills.instalar(sys.argv[i + 1], pasta, sys.argv[i + 2] if i + 2 < len(sys.argv) else ""))
                 print(f"Pasta das skills: {pasta}")
         return
+    if "--desfazer" in sys.argv:
+        import autoaperfeicoar
+        print(autoaperfeicoar.desfazer())
+        return
     if "--diagnostico" in sys.argv:
         import diagnostico
         diagnostico.rodar(VERSAO)
@@ -1629,6 +1635,7 @@ def main() -> None:
     preparar_cofre()
     aprendizado.configurar(COFRE, pensar_sozinha, guardar_no_cerebro, montar_sistema)
     acoes.COFRE = COFRE
+    acoes.PENSAR = pensar_sozinha
     if nuvem.iniciar(COFRE):  # cópia do cérebro no Google Drive (se o rclone estiver configurado)
         print(f"  [nuvem] cérebro sincronizado com {nuvem.destino()}")
     print(f"  [cérebro] cofre do Obsidian: {COFRE}")
@@ -2037,6 +2044,8 @@ def fazer_acoes(modo_texto: bool, apertar_enter: bool, nivel: int = 0) -> None:
                 continue
         if AVATAR:  # ela "mexe no celular" na tela enquanto faz
             AVATAR.reagir("notificacao" if nome == "notificacoes" else "usando_celular", 2.5)
+        if nome == "melhorar_se":
+            falar("Vou abrir meu próprio código. Te mostro a mudança antes de aplicar.")
         if nome in acoes.PARA_O_CEREBRO:
             falar({"pesquisar_web": "Deixa eu pesquisar.", "ler_site": "Vou ler.", "celular": "Deixa comigo.",
                    "aprender_tarefa": "Vou aprender fazendo, e confirmo cada passo com você."}.get(nome, "Vou ver aqui."))

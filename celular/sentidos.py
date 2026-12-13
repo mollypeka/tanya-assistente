@@ -128,7 +128,14 @@ class Sentidos:
     def _notificacoes(self, primeira: bool) -> None:
         lista = _json(["termux-notification-list"], 30)
         if not isinstance(lista, list):
+            if not getattr(self, "_avisou_notif", False):
+                self._avisou_notif = True
+                print("  [sentidos] não consigo ler as notificações (Zap, Insta...). Libere em: Ajustes do Android >"
+                      " Notificações > Acesso a notificações > Termux. Depois rode a Tanya de novo.")
             return
+        if getattr(self, "_avisou_notif", False) and primeira is False and not getattr(self, "_notif_ok", False):
+            print("  [sentidos] agora estou lendo as notificações.")
+        self._notif_ok = True
         texto_ok = os.getenv("ASSISTENTE_SENTIR_NOTIF_TEXTO", "0").strip() == "1"
         for n in lista:
             pacote = n.get("packageName", "")

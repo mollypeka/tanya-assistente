@@ -110,6 +110,44 @@ def rodar(versao: str) -> None:
     except Exception as e:
         _ok(False, f"app não respondeu: {e}", "instale o APK, abra uma vez e configure o TANYA_DEVICE_TOKEN")
 
+    print("\nOuvido fora do Termux (app Tanya Device):")
+    try:
+        import microfone
+        m = microfone.Microfone()
+        so = m._conectar_app()
+        if not os.getenv("TANYA_DEVICE_TOKEN", "").strip():
+            _ok(False, "falta o token", "app Tanya Device > Ajustes > Copiar comando, cole aqui e aperte Enter")
+        elif not so:
+            _ok(False, "o ouvido do app não respondeu",
+                "instale o APK device-v5 ou mais novo, abra o app, permita o Microfone e ligue o Ouvido em Ajustes")
+        else:
+            import time as _t
+            dados, fim = b"", _t.time() + 1.5
+            so.settimeout(2)
+            while _t.time() < fim:
+                try:
+                    p = so.recv(4096)
+                except OSError:
+                    break
+                if not p:
+                    break
+                dados += p
+            so.close()
+            _ok(len(dados) > 8000, f"ouvido do app funcionando (chegou {len(dados) / 32000:.1f} s de som)",
+                "o app aceitou, mas não mandou som: abra o app de novo e confira a permissão de Microfone")
+    except Exception as e:
+        _ok(False, f"erro ao testar o ouvido: {e}")
+
+    print("\nLer mensagens (Zap, Insta...):")
+    _ok(os.getenv("ASSISTENTE_LER_MENSAGENS", "1").strip() != "0", "ler mensagens ligado", "tire ASSISTENTE_LER_MENSAGENS=0 do ~/.bashrc")
+    try:
+        import subprocess as _sp
+        r = _sp.run(["termux-notification-list"], capture_output=True, text=True, timeout=25)
+        _ok(r.stdout.strip().startswith("["), "Termux pode ler as notificações",
+            "Ajustes do Android > Notificações > Acesso a notificações > ligue o Termux (ou Termux:API)")
+    except Exception as e:
+        _ok(False, f"não consegui ler as notificações: {e}")
+
     print("\nNuvem:")
     try:
         import nuvem

@@ -45,7 +45,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
-VERSAO = "2026.12.13-contatos"
+VERSAO = "2026.12.13-ouvido"
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
 CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,tânya,tanja,tanha,degurechaff").split(",")]
 

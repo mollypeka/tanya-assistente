@@ -62,6 +62,10 @@ import com.mollypeka.tanya.device.access.TanyaAccessibility
 import com.mollypeka.tanya.device.bridge.BridgeService
 import com.mollypeka.tanya.device.capture.CaptureService
 import com.mollypeka.tanya.device.data.Rotina
+import com.mollypeka.tanya.device.mic.MicService
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.compose.material3.Switch
 import com.mollypeka.tanya.device.notif.TanyaNotificationListener
 import com.mollypeka.tanya.device.wallpaper.Papel
 import kotlinx.coroutines.launch
@@ -76,13 +80,31 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         BridgeService.iniciar(this)
-        val perms = mutableListOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS)
+        val perms = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS)
         if (Build.VERSION.SDK_INT >= 33) perms += listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_IMAGES)
         requestPermissions(perms.toTypedArray(), 1)
+        ligarOuvido()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Verde, secondary = Rosa, background = Fundo, surface = Cartao)) {
                 Tela()
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ligarOuvido()  // o Android só deixa ligar o microfone com o app na tela
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        ligarOuvido()
+    }
+
+    private fun ligarOuvido() {
+        if (TanyaApp.instance.prefs.ouvidoLigado &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            MicService.iniciar(this)
         }
     }
 }
@@ -286,9 +308,35 @@ private fun Ajustes() {
                 c.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
         }
+        Bloco("Ouvido da Tanya (microfone fora do Termux)") {
+            var ouvido by remember { mutableStateOf(prefs.ouvidoLigado) }
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Switch(ouvido, {
+                    ouvido = it
+                    prefs.ouvidoLigado = it
+                    if (it) {
+                        if (c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            (c as? ComponentActivity)?.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
+                        }
+                        MicService.iniciar(c)
+                        Toast.makeText(c, "Ouvido ligado", Toast.LENGTH_SHORT).show()
+                    } else {
+                        MicService.parar(c)
+                        Toast.makeText(c, "Ouvido desligado", Toast.LENGTH_SHORT).show()
+                    }
+                })
+                Text(if (ouvido) "  Ligado: a Tanya te ouve com o celular em qualquer app" else "  Desligado",
+                    color = Color.White, fontSize = 14.sp)
+            }
+            Text("Precisa do token abaixo no Termux (TANYA_DEVICE_TOKEN). Se o celular reiniciar, abra este app uma vez " +
+                "para o ouvido voltar.", color = Color.Gray, fontSize = 12.sp)
+        }
         Bloco("Chave do Gemini (a mesma da Tanya)") {
             OutlinedTextField(chave, { chave = it }, Modifier.fillMaxWidth(), singleLine = true)
-            Button({ prefs.geminiKey = chave }, Modifier.padding(top = 6.dp)) { Text("Salvar") }
+            Button({
+                prefs.geminiKey = chave
+                Toast.makeText(c, if (chave.isBlank()) "Chave apagada" else "Chave salva ✔", Toast.LENGTH_SHORT).show()
+            }, Modifier.padding(top = 6.dp)) { Text("Salvar") }
         }
         Bloco("Nível de autonomia") {
             listOf(

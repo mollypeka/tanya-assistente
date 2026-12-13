@@ -84,9 +84,75 @@ class Microfone:
         self._som_desde: float | None = None
         self._arq: Path | None = None
         self._ffmpeg = None
+        self._sock = None
+        self.fonte = ""                  # "app" (ouvido do app Tanya Device) ou "termux"
 
     # ---------------- ligar / desligar ----------------
+    # ---------------- ouvido do app (funciona com o Termux em segundo plano) ----------------
+    def _conectar_app(self):
+        import socket
+        token = os.getenv("TANYA_DEVICE_TOKEN", "").strip()
+        if not token:
+            return None
+        porta = int(os.getenv("TANYA_MIC_PORTA", "8834") or 8834)
+        try:
+            so = socket.create_connection(("127.0.0.1", porta), timeout=2)
+            so.sendall(f"GET /mic HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Tanya-Token: {token}\r\n\r\n".encode())
+            cab = b""
+            while b"\r\n\r\n" not in cab and len(cab) < 4000:
+                pedaco = so.recv(1)
+                if not pedaco:
+                    break
+                cab += pedaco
+            if b" 200 " not in cab.split(b"\r\n")[0]:
+                so.close()
+                if b" 401 " in cab:
+                    print("  [microfone] o app Tanya Device recusou o token: confira o TANYA_DEVICE_TOKEN")
+                return None
+            so.settimeout(10)
+            return so
+        except OSError:
+            return None
+
+    def _ler_app(self) -> None:
+        """Lê o som que o app manda; se o app cair, tenta reconectar."""
+        resto, avisou = b"", False
+        while not self._fim.is_set():
+            so = self._sock
+            try:
+                dados = so.recv(BLOCO) if so else b""
+            except OSError:
+                dados = b""
+            if not dados:
+                if not avisou:
+                    avisou = True
+                    print("  [microfone] perdi o ouvido do app. Abra o app Tanya Device uma vez para religar.")
+                time.sleep(2)
+                self._sock = self._conectar_app()
+                continue
+            if avisou:
+                avisou = False
+                print("  [microfone] ouvido do app de volta.")
+            resto += dados
+            while len(resto) >= BLOCO:
+                bloco, resto = resto[:BLOCO], resto[BLOCO:]
+                self.fila.put((bloco, volume(bloco)))
+
     def iniciar(self) -> bool:
+        if os.getenv("ASSISTENTE_MIC_APP", "1").strip() != "0":
+            self._sock = self._conectar_app()
+            if self._sock:
+                self.fonte = "app"
+                self._fim.clear()
+                threading.Thread(target=self._ler_app, daemon=True).start()
+                self.ativo = True
+                atexit.register(self.parar)
+                print("  [microfone] usando o ouvido do app Tanya Device (funciona fora do Termux)")
+                return self._calibrar()
+            if os.getenv("TANYA_DEVICE_TOKEN", "").strip():
+                print("  [microfone] o ouvido do app não respondeu (abra o app Tanya Device e ligue o"
+                      " 'Ouvido' em Ajustes). Usando o microfone do Termux, que só ouve com o Termux na tela.")
+        self.fonte = "termux"
         ok, motivo = disponivel()
         if not ok:
             print(f"  [microfone] {motivo}")
@@ -144,10 +210,18 @@ class Microfone:
         return True
 
     def parar(self) -> None:
-        if not self.ativo and self._ffmpeg is None:
+        if not self.ativo and self._ffmpeg is None and self._sock is None:
             return
         self.ativo = False
         self._fim.set()
+        if self._sock:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+        if self.fonte == "app":
+            return
         subprocess.run(["termux-microphone-record", "-q"], capture_output=True, timeout=15)
         if self._ffmpeg:
             self._ffmpeg.kill()

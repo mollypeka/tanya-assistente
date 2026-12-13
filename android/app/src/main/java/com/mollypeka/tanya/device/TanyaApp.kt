@@ -76,6 +76,11 @@ class Prefs(context: Context) {
             return t
         }
 
+    /** O "ouvido" (microfone fora do Termux) fica ligado? */
+    var ouvidoLigado: Boolean
+        get() = sp.getBoolean("ouvido", true)
+        set(v) = sp.edit().putBoolean("ouvido", v).apply()
+
     fun novoToken() {
         sp.edit().remove("token").apply()
     }

@@ -45,7 +45,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
-VERSAO = "2026.12.13-ouvido"
+VERSAO = "2026.12.13-ouvido2"
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
 CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,tânya,tanja,tanha,degurechaff").split(",")]
 
@@ -1529,6 +1529,39 @@ def testar_voz() -> None:
     print("  sed -i '/ASSISTENTE_ESTILO_VOZ/d' ~/.bashrc && echo 'export ASSISTENTE_ESTILO_VOZ=\"3\"' >> ~/.bashrc && source ~/.bashrc")
 
 
+PID_ARQ = Path.home() / ".tanya.pid"
+
+
+def _uma_tanya_so() -> None:
+    """Se já tem outra Tanya rodando (outra sessão do Termux), fecha a antiga: duas brigam pelo microfone
+    e pelos botões da notificação."""
+    try:
+        antigo = int(PID_ARQ.read_text().strip())
+    except (OSError, ValueError):
+        antigo = 0
+    if antigo and antigo != os.getpid():
+        try:
+            cmd = Path(f"/proc/{antigo}/cmdline").read_bytes().decode(errors="ignore")
+        except OSError:
+            cmd = ""
+        if "assistente" in cmd:
+            print(f"  [Tanya] já tinha outra Tanya rodando (processo {antigo}); fechando a antiga.")
+            try:
+                os.kill(antigo, signal.SIGINT)
+                for _ in range(30):
+                    time.sleep(0.2)
+                    if not Path(f"/proc/{antigo}").exists():
+                        break
+                else:
+                    os.kill(antigo, signal.SIGKILL)
+            except OSError:
+                pass
+    try:
+        PID_ARQ.write_text(str(os.getpid()))
+    except OSError:
+        pass
+
+
 def main() -> None:
     global MIC, AVATAR, SENTIDOS
     if "--testar-voz" in sys.argv:
@@ -1565,6 +1598,9 @@ def main() -> None:
         microfone.testar(GEMINI_MODELOS)
         return
     print(f"  [Tanya] versão {VERSAO}  (tanya --diagnostico mostra o que está funcionando)")
+    if NO_CELULAR:
+        _uma_tanya_so()
+        controle.remover()  # tira a notificação velha (ex.: "pausada" de uma Tanya que já fechou)
     modo_texto = "--texto" in sys.argv
     if not modo_texto and not NO_CELULAR and not tem_microfone():
         print("  [modo digitado] Escreva e aperte Enter. Para falar por voz, conecte um microfone.")
@@ -1768,10 +1804,12 @@ def _pausar() -> None:
     _calar.set()
     if MIC:
         MIC.surdo_ate = time.time() + 10 ** 9
+    print("  [controle] pausada (toque em Ouvir na notificação, ou escreva algo aqui no Termux)")
     controle.notificar("Pausada. Toque em Ouvir para voltar.", pausada=True)
 
 
 def _retomar() -> None:
+    print("  [controle] voltei a ouvir")
     if MIC:
         MIC.surdo_ate = 0.0
         MIC.limpar()
@@ -1794,6 +1832,8 @@ def _ler_teclado() -> None:
     for linha in sys.stdin:
         texto = linha.strip()
         _calar.set()
+        if _pausada():  # escreveu no Termux com ela pausada: ela volta
+            _retomar()
         if texto and MIC:
             MIC.digitado.put(texto)
 

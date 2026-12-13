@@ -19,7 +19,14 @@ ID = "tanya"
 def notificar(texto: str = "Ouvindo. Pode falar.", pausada: bool = False) -> None:
     if not shutil.which("termux-notification"):
         return
-    escrever = f"echo {{}} >> {ARQ}"
+    escrever = f"echo {{}} >> '{ARQ}'"
+    try:
+        _mostrar(texto, pausada, escrever)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"  [controle] não consegui atualizar a notificação: {e}")
+
+
+def _mostrar(texto: str, pausada: bool, escrever: str) -> None:
     subprocess.run([
         "termux-notification", "--id", ID, "--ongoing", "--alert-once", "--priority", "low",
         "--title", "Tanya" + (" (pausada)" if pausada else ""), "--content", texto,
@@ -31,7 +38,10 @@ def notificar(texto: str = "Ouvindo. Pode falar.", pausada: bool = False) -> Non
 
 def remover() -> None:
     if shutil.which("termux-notification-remove"):
-        subprocess.run(["termux-notification-remove", ID], capture_output=True, timeout=10)
+        try:
+            subprocess.run(["termux-notification-remove", ID], capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 def criar_atalho() -> None:

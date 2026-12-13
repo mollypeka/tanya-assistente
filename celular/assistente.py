@@ -44,7 +44,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
-VERSAO = "2026.12.13-completa"
+VERSAO = "2026.12.13-revezamento2"
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
 CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,degurechaff").split(",")]
 
@@ -706,8 +706,16 @@ PROVEDORES = [
     ("OVHcloud", "OVH_API_KEY", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", ["llama-3.3-70b", "qwen", "llama"]),
     ("xAI Grok", "XAI_API_KEY", "https://api.x.ai/v1", ["grok-4-fast", "grok-3-mini", "grok"]),
 ]
-_modelo_provedor: dict = {}
+_modelo_provedor: dict = {}   # nome -> lista de modelos candidatos
 _provedor_esgotado: dict = {}  # nome -> até quando descansar (passou do limite)
+_modelo_esgotado: dict = {}    # (nome, modelo) -> até quando descansar
+# Groq: cada modelo tem um limite de tokens por minuto; estes aguentam mais (o gpt-oss-120b só 8 mil)
+PREFS_EXTRA = {
+    "Groq": ["llama-4-scout", "llama-3.3-70b-versatile", "qwen3-32b", "llama-4-maverick", "gpt-oss-120b",
+             "gpt-oss-20b", "llama-3.1-8b-instant"],
+    "LLM7": ["gpt-4.1-nano", "gpt-4o-mini", "mistral-small", "qwen", "llama", "deepseek", "gpt-oss"],
+}
+_NAO_CHAT = ("whisper", "tts", "embed", "guard", "rerank", "moderation", "vision-only", "playai", "orpheus", "compound")
 
 
 def provedores_ativos() -> list:
@@ -722,23 +730,42 @@ def provedores_ativos() -> list:
     return ativos
 
 
-def _modelo_de(nome: str, base: str, chave: str, prefs: list) -> str:
+def _cabecalho(chave: str) -> dict:
+    return {} if chave.lower() in ("livre", "anonimo", "anônimo") else {"Authorization": f"Bearer {chave}"}
+
+
+def _modelos_de(nome: str, base: str, chave: str, prefs: list) -> list:
+    """Lista de modelos para tentar nessa IA, do melhor para o mais simples."""
     if nome in _modelo_provedor:
         return _modelo_provedor[nome]
-    escolhido = os.getenv(f"{nome.split()[0].upper()}_MODELO", "").strip()
-    if not escolhido:
-        try:
-            import httpx
+    fixo = os.getenv(f"{nome.split()[0].upper()}_MODELO", "").strip()
+    ids = []
+    try:
+        import httpx
 
-            ids = [m.get("id", "") for m in httpx.get(f"{base}/models", headers={"Authorization": f"Bearer {chave}"},
-                                                      timeout=20).json().get("data", [])]
-            escolhido = next((i for p in prefs for i in ids if p in i.lower()), ids[0] if ids else "")
-        except Exception:
-            escolhido = ""
-    escolhido = escolhido or prefs[0]
-    _modelo_provedor[nome] = escolhido
-    print(f"  [cérebro] {nome}: modelo {escolhido}")
-    return escolhido
+        ids = [m.get("id", "") for m in httpx.get(f"{base}/models", headers=_cabecalho(chave), timeout=20)
+               .json().get("data", []) if m.get("id")]
+    except Exception:
+        pass
+    ids = [i for i in ids if not any(x in i.lower() for x in _NAO_CHAT)]
+    lista = [fixo] if fixo else []
+    for p in PREFS_EXTRA.get(nome, []) + prefs:
+        lista += [i for i in ids if p in i.lower() and i not in lista]
+    lista += [i for i in ids if i not in lista]
+    if not lista:
+        lista = [prefs[0]]
+    _modelo_provedor[nome] = lista
+    print(f"  [cérebro] {nome}: {len(lista)} modelo(s), começando por {lista[0]}")
+    return lista
+
+
+def _enxugar(mensagens: list) -> list:
+    """As IAs reservas têm limite de tokens por minuto: manda menos histórico e textos mais curtos."""
+    sistema = [m for m in mensagens if m["role"] == "system"]
+    resto = [m for m in mensagens if m["role"] != "system"][-int(os.getenv("IA_HISTORICO", "8")):]
+    resto = [dict(m, content=(m["content"] if len(m["content"]) < 3000 else m["content"][:3000] + "..."))
+             for m in resto]
+    return sistema + resto
 
 
 def pedir_provedor(prov: tuple, mensagens: list) -> str:
@@ -748,30 +775,49 @@ def pedir_provedor(prov: tuple, mensagens: list) -> str:
     if time.time() < _provedor_esgotado.get(nome, 0):
         raise FalhaCerebro(f"{nome} está descansando do limite.")
     chave = os.getenv(var, "").strip()
-    modelo = _modelo_de(nome, base, chave, prefs)
-    cab = {} if chave.lower() in ("livre", "anonimo", "anônimo") else {"Authorization": f"Bearer {chave}"}
-    try:
-        r = httpx.post(f"{base}/chat/completions", headers=cab,
-                       json={"model": modelo, "messages": mensagens, "max_tokens": 1500}, timeout=90)
-    except httpx.HTTPError as e:
-        raise FalhaCerebro(f"Sem conexão com {nome}: {e}")
-    if r.status_code == 200:
+    mensagens = _enxugar(mensagens)
+    tentados = 0
+    for modelo in _modelos_de(nome, base, chave, prefs):
+        if time.time() < _modelo_esgotado.get((nome, modelo), 0):
+            continue
+        if tentados >= int(os.getenv("IA_MODELOS_POR_VEZ", "4")):
+            break
+        tentados += 1
         try:
-            texto = r.json()["choices"][0]["message"].get("content") or ""
-        except (KeyError, IndexError, ValueError):
-            texto = ""
-        if texto.strip():
-            return texto
-        raise FalhaCerebro(f"{nome} respondeu vazio.")
-    print(f"  [cérebro] {nome} {r.status_code}: {r.text[:200]}")
-    if r.status_code == 429:
-        _provedor_esgotado[nome] = time.time() + 15 * 60  # deixa ele descansar 15 min
-    if r.status_code in (401, 402, 403):  # chave recusada ou plano não ativado: nem tenta de novo por 6 h
-        _provedor_esgotado[nome] = time.time() + 6 * 3600
-        print(f"  [cérebro] {nome}: chave recusada ou plano grátis não ativado no site (erro {r.status_code})")
-    if r.status_code == 404:
-        _modelo_provedor.pop(nome, None)
-    raise FalhaCerebro(f"{nome} não respondeu ({r.status_code}).")
+            r = httpx.post(f"{base}/chat/completions", headers=_cabecalho(chave),
+                           json={"model": modelo, "messages": mensagens, "max_tokens": 800}, timeout=90)
+        except httpx.HTTPError as e:
+            raise FalhaCerebro(f"Sem conexão com {nome}: {e}")
+        if r.status_code == 200:
+            try:
+                texto = r.json()["choices"][0]["message"].get("content") or ""
+            except (KeyError, IndexError, ValueError):
+                texto = ""
+            if texto.strip():
+                lista = _modelo_provedor[nome]
+                if lista[0] != modelo:  # fica com o modelo que funcionou
+                    lista.remove(modelo)
+                    lista.insert(0, modelo)
+                    print(f"  [cérebro] {nome}: agora usando {modelo}")
+                return texto
+            continue
+        erro = r.text.lower()
+        print(f"  [cérebro] {nome}/{modelo} {r.status_code}: {r.text[:160]}")
+        if r.status_code in (401, 403) and "model" not in erro:
+            # a chave em si foi recusada: nem tenta de novo por 6 h
+            _provedor_esgotado[nome] = time.time() + 6 * 3600
+            print(f"  [cérebro] {nome}: chave recusada (erro {r.status_code})")
+            break
+        if r.status_code == 402 and "subscription to access this api" in erro:
+            _provedor_esgotado[nome] = time.time() + 6 * 3600  # Mistral: plano grátis não ativado
+            print(f"  [cérebro] {nome}: plano grátis não ativado no site (erro 402)")
+            break
+        if r.status_code == 429:
+            por_minuto = "per minute" in erro or "tpm" in erro or "rpm" in erro
+            _modelo_esgotado[(nome, modelo)] = time.time() + (90 if por_minuto else 3 * 3600)
+        else:  # 402 (modelo pago), 404 (modelo sumiu), 400, 5xx: troca de modelo
+            _modelo_esgotado[(nome, modelo)] = time.time() + 6 * 3600
+    raise FalhaCerebro(f"{nome} não respondeu agora.")
 
 
 def _pensar_com(prov: tuple):
@@ -820,6 +866,9 @@ def pensar(fala: str) -> str:
             break
         except FalhaCerebro as e:
             if i + 1 == len(lista):
+                if len(lista) > 1:
+                    return ("Todas as minhas IAs estão no limite agora, Comandante. "
+                            "Me dá um minuto, ou coloque mais uma chave grátis.")
                 return str(e)  # nenhum cérebro respondeu: não vai para o diário
             print(f"  [cérebro] {nome} falhou, tentando {lista[i + 1][0]}...")
     texto, novas = acoes.extrair(texto)
@@ -943,7 +992,9 @@ def pensar_gemini(fala: str) -> str:
     if r is None or r.status_code != 200:
         codigo = r.status_code if r is not None else 0
         if codigo == 429:
-            _provedor_esgotado["Gemini"] = time.time() + 15 * 60
+            # limite do dia acabou: só tenta o Google de novo daqui a 3 h (o resto das IAs assume)
+            por_dia = "per day" in r.text.lower()
+            _provedor_esgotado["Gemini"] = time.time() + (3 * 3600 if por_dia else 15 * 60)
             raise FalhaCerebro("Atingi o limite grátis do Google por agora, Comandante. Tente mais tarde.")
         if codigo in (400, 401, 403) and ("key" in r.text.lower() or "chave" in r.text.lower() or codigo != 400):
             print("  [chave] A chave do Gemini foi recusada. Crie outra em aistudio.google.com"

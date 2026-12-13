@@ -77,6 +77,8 @@ uma marcação por ação (não é lida em voz alta). Na fala, diga em poucas pa
    configurações...). O app planeja, age, confere cada passo e pede confirmação no que é importante.
 <acao>aprender_tarefa: o que aprender</acao>     faz a tarefa supervisionada (confirma cada passo) e guarda como habilidade
 <acao>habilidades_celular</acao>                lista o que você já sabe fazer no celular
+<acao>instalar_skill: link ou arquivo | nome (opcional)</acao>  instala uma skill (link do GitHub, .md, .zip/.skill ou arquivo da pasta Download)
+<acao>listar_skills</acao>   <acao>remover_skill: nome</acao>
 <acao>terminal: comando</acao>                 roda um comando no Termux dele (ele SEMPRE confirma antes) e você recebe a saída
    Use para instalar pacotes (pkg install -y ..., pip install ...), ver arquivos, rodar scripts, checar o sistema,
    mexer em projetos dele. INSTALAR O QUE ELE PEDIR É NORMAL E PERMITIDO: não recuse instalação de pacote.
@@ -88,10 +90,12 @@ Ferramentas de rede só na rede dele (endereços locais); nunca escaneie, invada
 Só use quando ele pedir ou quando for claramente útil. Nunca invente número de telefone."""
 
 PERIGOSAS = {"ligar", "sms", "terminal"}
+COFRE = None      # o assistente põe aqui a pasta do cofre (para as skills)
 PERGUNTAR = None  # o assistente põe aqui a função que pergunta por voz (texto, tipo) -> resposta
 # o resultado destas volta para o cérebro, que responde em cima dele
 PARA_O_CEREBRO = {"pesquisar_web", "ler_site", "rede_info", "ping", "dns", "rota", "dispositivos_rede", "portas",
-                  "ver_imagem", "tirar_foto", "terminal", "celular", "aprender_tarefa", "habilidades_celular"}
+                  "ver_imagem", "tirar_foto", "terminal", "celular", "aprender_tarefa", "habilidades_celular",
+                  "instalar_skill", "listar_skills"}
 # comandos que ela nunca roda, nem com confirmação (destroem o celular ou o Termux)
 PROIBIDOS = [r"rm\s+-[a-z]*r[a-z]*f?\s+(/|~|\$HOME|\$PREFIX)(\s|/?$|/\*)", r":\(\)\s*\{.*\};\s*:", r"\bmkfs\b",
              r"\bdd\b.*\bof=/dev/", r">\s*/dev/(sd|block|mmc)", r"\bchmod\s+-R\s+000\s+(/|~)"]
@@ -336,6 +340,15 @@ def executar(nome: str, args: list[str], falar_depois=None) -> str:
                 return "Nenhuma notificação."
             return "Notificações: " + ". ".join(
                 f"{n.get('title')}: {str(n.get('content', ''))[:60]}" for n in lista)
+        if nome in ("instalar_skill", "listar_skills", "remover_skill"):
+            import skills
+            from pathlib import Path
+            pasta = Path(COFRE) / "Skills"
+            if nome == "listar_skills":
+                return skills.listar(pasta)
+            if nome == "remover_skill":
+                return skills.remover(a0, pasta, Path(COFRE) / "Lixeira" / "Skills")
+            return skills.instalar(a0, pasta, a1)
         if nome in ("celular", "aprender_tarefa", "habilidades_celular"):
             import dispositivo
             if nome == "habilidades_celular":

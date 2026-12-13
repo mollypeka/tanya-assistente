@@ -1445,6 +1445,19 @@ def main() -> None:
     if "--entrar" in sys.argv:
         entrar_no_cerebro()
         return
+    if "--skill" in sys.argv or "--skills" in sys.argv:
+        import skills
+        pasta = COFRE / "Skills"
+        if "--skills" in sys.argv:
+            print(skills.listar(pasta))
+        else:
+            i = sys.argv.index("--skill")
+            if i + 1 >= len(sys.argv):
+                print("Use: tanya --skill <link do GitHub | link .md | arquivo .md/.zip/.skill>")
+            else:
+                print(skills.instalar(sys.argv[i + 1], pasta, sys.argv[i + 2] if i + 2 < len(sys.argv) else ""))
+                print(f"Pasta das skills: {pasta}")
+        return
     if "--diagnostico" in sys.argv:
         import diagnostico
         diagnostico.rodar(VERSAO)
@@ -1480,6 +1493,7 @@ def main() -> None:
             print("  [dica] Para usar grátis, configure GEMINI_API_KEY (veja o CELULAR.md).")
     preparar_cofre()
     aprendizado.configurar(COFRE, pensar_sozinha, guardar_no_cerebro, montar_sistema)
+    acoes.COFRE = COFRE
     if nuvem.iniciar(COFRE):  # cópia do cérebro no Google Drive (se o rclone estiver configurado)
         print(f"  [nuvem] cérebro sincronizado com {nuvem.destino()}")
     print(f"  [cérebro] cofre do Obsidian: {COFRE}")

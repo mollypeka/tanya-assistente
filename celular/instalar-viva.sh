@@ -13,7 +13,7 @@ pkg install -y nmap dnsutils traceroute rclone 2>/dev/null || true
 pip install httpx termuxgui edge-tts || pip install httpx
 
 [ -f ~/tanya/assistente.py ] && cp -f ~/tanya/assistente.py ~/tanya/assistente-antes-da-viva.py && echo ">> Backup: ~/tanya/assistente-antes-da-viva.py"
-cp -f "$AQUI/assistente.py" "$AQUI/microfone.py" "$AQUI/voz.py" "$AQUI/avatar.py" "$AQUI/acoes.py" "$AQUI/sentidos.py" "$AQUI/avatar_web.py" "$AQUI/aprender.py" "$AQUI/pesquisa.py" "$AQUI/nuvem.py" "$AQUI/controle.py" "$AQUI/visao.py" "$AQUI/diagnostico.py" "$AQUI/dispositivo.py" ~/tanya/
+cp -f "$AQUI/assistente.py" "$AQUI/microfone.py" "$AQUI/voz.py" "$AQUI/avatar.py" "$AQUI/acoes.py" "$AQUI/sentidos.py" "$AQUI/avatar_web.py" "$AQUI/aprender.py" "$AQUI/pesquisa.py" "$AQUI/nuvem.py" "$AQUI/controle.py" "$AQUI/visao.py" "$AQUI/diagnostico.py" "$AQUI/dispositivo.py" "$AQUI/skills.py" ~/tanya/
 rm -rf ~/tanya/sprites && mkdir -p ~/tanya/sprites
 cp -f "$AQUI"/sprites/*.png ~/tanya/sprites/
 [ -f ~/tanya/personalidade.txt ] || cp -f "$AQUI/personalidade.txt" ~/tanya/

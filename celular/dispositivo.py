@@ -22,7 +22,7 @@ class SemApp(Exception):
 
 
 def _pedir(metodo: str, caminho: str, dados: dict | None = None, tempo: int = 15) -> dict:
-    token = os.getenv("TANYA_DEVICE_TOKEN", "").strip()
+    token = __import__("ponte_chat").token_atual()
     if not token:
         raise SemApp("falta o TANYA_DEVICE_TOKEN (copie em Tanya Device > Ajustes)")
     corpo = json.dumps(dados).encode() if dados is not None else None

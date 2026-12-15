@@ -7,6 +7,7 @@ Só aceita pedidos de 127.0.0.1 com o token do app (TANYA_DEVICE_TOKEN), na port
 
 import json
 import os
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +20,18 @@ _prox_id = 1
 _ao_receber = None        # função(texto, voz: bool) que o assistente coloca aqui
 _estado = {"nome": "Tanya", "versao": "", "cerebro": ""}
 _ligada = False
+
+
+def token_atual() -> str:
+    """O token do app. Lê do ~/.bashrc na hora (se você colar um token novo, não precisa religar a Tanya)."""
+    try:
+        linhas = (os.path.expanduser("~/.bashrc"))
+        achados = re.findall(r'TANYA_DEVICE_TOKEN="?([A-Za-z0-9_-]+)', open(linhas, encoding="utf-8").read())
+        if achados:
+            return achados[-1]
+    except OSError:
+        pass
+    return os.getenv("TANYA_DEVICE_TOKEN", "").strip()
 
 
 def registrar(tipo: str, texto: str) -> None:
@@ -46,7 +59,7 @@ class _Pedido(BaseHTTPRequestHandler):
         pass
 
     def _ok_token(self) -> bool:
-        token = os.getenv("TANYA_DEVICE_TOKEN", "").strip()
+        token = token_atual()
         dado = self.headers.get("X-Tanya-Token", "")
         if not token or dado != token:
             self._json(401, {"erro": "token inválido"})
@@ -104,7 +117,7 @@ def iniciar(ao_receber) -> bool:
     """Liga o servidor (se o token do app existir). Devolve True se ligou."""
     global _ao_receber, _ligada
     _ao_receber = ao_receber
-    if not os.getenv("TANYA_DEVICE_TOKEN", "").strip():
+    if not token_atual():
         print("  [chat do app] sem TANYA_DEVICE_TOKEN: o chat do app Tanya Device não vai conectar"
               " (app > Ajustes > Copiar comando).")
         return False

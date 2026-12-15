@@ -93,7 +93,7 @@ class Microfone:
     # ---------------- ouvido do app (funciona com o Termux em segundo plano) ----------------
     def _conectar_app(self):
         import socket
-        token = os.getenv("TANYA_DEVICE_TOKEN", "").strip()
+        token = __import__("ponte_chat").token_atual()
         if not token:
             return None
         porta = int(os.getenv("TANYA_MIC_PORTA", "8834") or 8834)

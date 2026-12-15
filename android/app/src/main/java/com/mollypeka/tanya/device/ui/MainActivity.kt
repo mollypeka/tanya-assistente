@@ -394,7 +394,8 @@ private fun Ajustes() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({
                     val cm = c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("comando", "echo 'export TANYA_DEVICE_TOKEN=\"$token\"' >> ~/.bashrc && source ~/.bashrc"))
+                    cm.setPrimaryClip(ClipData.newPlainText("comando", "sed -i '/TANYA_DEVICE_TOKEN/d' ~/.bashrc; echo 'export TANYA_DEVICE_TOKEN=\"$token\"' >> ~/.bashrc && source ~/.bashrc"))
+                    Toast.makeText(c, "Comando copiado: cole no Termux", Toast.LENGTH_SHORT).show()
                 }) { Text("Copiar comando") }
                 OutlinedButton({ prefs.novoToken(); token = prefs.tokenPonte }) { Text("Trocar token") }
             }

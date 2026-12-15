@@ -124,7 +124,20 @@ Funciona com ou sem o cérebro. Sem configurar, as vozes de antes continuam.
 | `ELEVENLABS_SEM_RESERVA` | `1`: se falhar, só mostra o texto |
 
 Voz da Voice Library: adicione-a à sua conta no site e use o ID dela.
-Se a ElevenLabs falhar, a Tanya avisa antes de usar outra voz.
+Se a voz falhar, a Tanya avisa antes de usar outra.
+
+### Fish Audio (no lugar da ElevenLabs)
+| Variável | Para quê |
+|---|---|
+| `FISH_API_KEY` | sua chave (nunca no código nem no chat) |
+| `FISH_VOICE_ID` | o ID do modelo de voz; `--vozes` lista os da sua conta |
+| `FISH_MODELO` | padrão `s3-pro-free` (gratuito, com limites de uso); `s3-pro` é pago |
+| `FISH_VELOCIDADE` | 0.5 a 2.0 |
+| `FISH_TEMPERATURA` | 0 a 1; maior é mais expressiva |
+
+Com as duas configuradas, `ASSISTENTE_VOZ_SERVICO=fish` escolhe a Fish. Para as duas:
+`ASSISTENTE_VOZ_LIMITE_CARACTERES_DIA` e `ASSISTENTE_VOZ_SEM_RESERVA=1`.
+Clone apenas a sua voz ou a de quem autorizou. **Não testada com uma conta real.**
 
 **Interromper a fala:** aperte uma tecla (Windows) ou Enter (Termux). Com fone de ouvido,
 `ASSISTENTE_INTERROMPER_POR_VOZ=1` também para quando você fala (só no computador;

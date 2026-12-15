@@ -48,7 +48,7 @@ def test_nucleo_usa_memoria_e_grava_a_conversa(url, ana):
     assert "Farofa" not in sistema and "Farofa" in contexto_de(modelo.pedidos[0])
     assert [m["role"] for m in mensagens] == ["user", "assistant", "user"]
     assert mensagens[0]["content"] == "Qual o nome do meu gato?"
-    assert "Major Tanya" in sistema
+    assert "Tanya Degurechaff" in sistema
 
 
 def test_falha_do_modelo_ou_limite_nao_grava_nada(url, ana):
@@ -169,7 +169,8 @@ def test_formato_do_pedido_ao_claude():
         return respostas.pop(0)
 
     cliente = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create)))
-    assert nucleo.ModeloClaude(cliente, pesquisa=True)("s", [{"role": "user", "content": "oi"}]) == "pronto"
+    pergunta = "explica como funciona um índice"  # pesada: continua no Opus (perguntas curtas vão ao Haiku)
+    assert nucleo.ModeloClaude(cliente, pesquisa=True)("s", [{"role": "user", "content": pergunta}]) == "pronto"
     assert pedidos[0]["model"] == "claude-opus-5-5"
     assert pedidos[0]["tools"][0]["type"] == "web_search_20260318"
     assert len(pedidos) == 2

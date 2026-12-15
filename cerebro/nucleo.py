@@ -7,6 +7,7 @@ de fornecedor basta outro objeto, o resto do cérebro não muda.
 import datetime
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +43,29 @@ def sistema(hoje: datetime.date | None = None) -> str:
     return f"{REGRAS}\n\n{personalidade}\n\nHoje é {hoje:%d/%m/%Y}."
 
 
+# Perguntas curtas e simples vão para um modelo mais rápido; tarefas pesadas ficam no Opus.
+# TANYA_MODELO_RAPIDO=0 desliga a troca (tudo vai para o modelo principal).
+MODELO_RAPIDO = os.getenv("TANYA_MODELO_RAPIDO", "claude-haiku-5-5")
+_PESADO = re.compile(
+    r"código|codigo|programa|erro|bug|analis|compar|planej|escrev|redig|resum|explic|detalh|"
+    r"passo a passo|documento|arquivo|banco|sql|função|funcao|script|calcul|traduz|"
+    r"como funciona|pesquis|notícia|noticia|preço|preco", re.I)
+
+
+def e_simples(texto: str) -> bool:
+    t = texto.strip()
+    return len(t) <= 120 and "\n" not in t and "```" not in t and not _PESADO.search(t)
+
+
+def _ultimo_texto(mensagens: list[dict]) -> str:
+    """A fala do usuário: o último bloco de texto da última mensagem."""
+    conteudo = mensagens[-1].get("content", "") if mensagens else ""
+    if isinstance(conteudo, str):
+        return conteudo
+    textos = [b.get("text", "") for b in conteudo if isinstance(b, dict) and b.get("type") == "text"]
+    return textos[-1] if textos else ""
+
+
 class ModeloClaude:
     """Claude com pesquisa na internet (desligue com TANYA_PESQUISA_WEB=0)."""
 
@@ -56,6 +80,9 @@ class ModeloClaude:
         mensagens, textos = list(mensagens), []
         extras = {"tools": [{"type": "web_search_20260318", "name": "web_search", "max_uses": 3}]} \
             if self.pesquisa else {}
+        # só troca sozinha quando ninguém escolheu um modelo no painel
+        if modelo is None and MODELO_RAPIDO not in ("", "0") and e_simples(_ultimo_texto(mensagens)):
+            modelo = MODELO_RAPIDO
         modelo = modelo or self.modelo
         # o Haiku não tem troca automática de modelo quando recusa
         troca = {} if modelo.startswith("claude-haiku") else \
@@ -82,6 +109,194 @@ class ModeloClaude:
         if not texto:
             raise FalhaClaude("O modelo não respondeu.")
         return texto
+
+
+class ModeloGemini:
+    """Gemini como modelo da resposta, para quando não há chave da Anthropic.
+    Sem pesquisa na internet e sem roteamento: só responde. Usa GEMINI_API_KEY."""
+
+    URL = "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+
+    def __init__(self, modelo: str | None = None, chave: str | None = None, enviar=None,
+                 pesado: str | None = None):
+        self.modelo = modelo or os.getenv("TANYA_MODELO_GEMINI", "gemini-3.5-flash")
+        # tarefas pesadas vão para o Pro; TANYA_MODELO_GEMINI_PESADO=0 desliga a troca
+        self.pesado = pesado if pesado is not None else os.getenv("TANYA_MODELO_GEMINI_PESADO",
+                                                                  "gemini-pro-latest")
+        self.chave = chave if chave is not None else os.getenv("GEMINI_API_KEY", "").strip()
+        self._enviar = enviar  # para testes; None usa a rede
+
+    @staticmethod
+    def _texto(conteudo) -> str:
+        if isinstance(conteudo, str):
+            return conteudo
+        return "\n".join(b.get("text", "") for b in conteudo if isinstance(b, dict) and b.get("type") == "text")
+
+    def __call__(self, sistema_: str, mensagens: list[dict], modelo: str | None = None) -> str:
+        import json
+        import urllib.error
+        import urllib.request
+
+        if not self.chave:
+            raise FalhaClaude("Falta GEMINI_API_KEY.")
+        # o painel pode mandar um nome de Claude: aqui vale só o modelo do Gemini
+        if modelo and modelo.startswith("gemini"):
+            nome = modelo
+        elif self.pesado not in ("", "0") and not e_simples(_ultimo_texto(mensagens)):
+            nome = self.pesado
+        else:
+            nome = self.modelo
+        corpo = json.dumps({
+            "systemInstruction": {"parts": [{"text": sistema_}]},
+            "contents": [{"role": "model" if m["role"] == "assistant" else "user",
+                          "parts": [{"text": self._texto(m["content"])}]} for m in mensagens],
+            "generationConfig": {"maxOutputTokens": 2000, "temperature": 0.8},
+        }).encode()
+        # se o Pro recusar (sem cota ou indisponível na chave), tenta o Flash
+        tentativas = [nome] + ([self.modelo] if nome == self.pesado and nome != self.modelo else [])
+        for i, atual in enumerate(tentativas):
+            pedido = urllib.request.Request(
+                self.URL.format(modelo=atual), corpo,
+                {"Content-Type": "application/json", "x-goog-api-key": self.chave})
+            try:
+                if self._enviar:
+                    dados = self._enviar(pedido)
+                else:
+                    with urllib.request.urlopen(pedido, timeout=60) as r:
+                        dados = json.load(r)
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (403, 404, 429) and i + 1 < len(tentativas):
+                    log.info("Gemini %s recusou (%s); usando %s", atual, e.code, tentativas[i + 1])
+                    continue
+                raise FalhaClaude(f"O Gemini recusou o pedido ({e.code}).") from e
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                raise FalhaClaude("Sem conexão com o Gemini.") from e
+        try:
+            cand = dados["candidates"][0]
+        except (KeyError, IndexError, TypeError) as e:
+            raise FalhaClaude("O Gemini não devolveu resposta.") from e
+        texto = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", [])).strip()
+        if not texto:
+            raise FalhaClaude("O Gemini não devolveu texto.")
+        return texto
+
+
+def _pedir_json(pedido, enviar=None, timeout: int = 60, nome: str = "a IA") -> dict:
+    import json
+    import urllib.error
+    import urllib.request
+
+    try:
+        if enviar:
+            return enviar(pedido)
+        with urllib.request.urlopen(pedido, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise FalhaClaude(f"{nome} recusou o pedido ({e.code}).") from e
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+        raise FalhaClaude(f"Sem conexão com {nome}.") from e
+
+
+class ModeloOpenRouter:
+    """Modelos GRATUITOS do OpenRouter (os que terminam em ":free"), tentados um após o outro.
+    A lista vem do próprio OpenRouter e é atualizada a cada hora, então novos modelos gratuitos
+    entram sozinhos. Para fixar uma lista: TANYA_OPENROUTER_MODELOS=modelo1:free,modelo2:free."""
+
+    URL = "https://openrouter.ai/api/v1"
+
+    def __init__(self, chave: str | None = None, modelos: list[str] | None = None, enviar=None,
+                 maximo: int = 3):
+        self.chave = chave if chave is not None else os.getenv("OPENROUTER_API_KEY", "").strip()
+        fixos = os.getenv("TANYA_OPENROUTER_MODELOS", "")
+        self._fixos = modelos or [m.strip() for m in fixos.split(",") if m.strip()]
+        self._enviar, self.maximo = enviar, maximo
+        self._cache: tuple[float, list[str]] = (0.0, [])
+        self.ultimo: str | None = None
+
+    def gratuitos(self) -> list[str]:
+        import time
+        import urllib.request
+
+        if self._fixos:
+            return self._fixos
+        agora = time.time()
+        if self._cache[1] and agora - self._cache[0] < 3600:
+            return self._cache[1]
+        dados = _pedir_json(urllib.request.Request(self.URL + "/models"), self._enviar, 30, "o OpenRouter")
+        ids = [m["id"] for m in sorted(dados.get("data", []), key=lambda m: -(m.get("context_length") or 0))
+               if m.get("id", "").endswith(":free")
+               and "text" in ((m.get("architecture") or {}).get("output_modalities") or ["text"])]
+        self._cache = (agora, ids)
+        return ids
+
+    def __call__(self, sistema_: str, mensagens: list[dict], modelo: str | None = None) -> str:
+        import json
+        import urllib.request
+
+        if not self.chave:
+            raise FalhaClaude("Falta OPENROUTER_API_KEY.")
+        conversa = [{"role": "system", "content": sistema_}] + [
+            {"role": "assistant" if m["role"] == "assistant" else "user",
+             "content": ModeloGemini._texto(m["content"])} for m in mensagens]
+        falhas = []
+        for nome in self.gratuitos()[:self.maximo]:
+            pedido = urllib.request.Request(
+                self.URL + "/chat/completions",
+                json.dumps({"model": nome, "messages": conversa, "max_tokens": 2000}).encode(),
+                {"Content-Type": "application/json", "Authorization": f"Bearer {self.chave}"})
+            try:
+                dados = _pedir_json(pedido, self._enviar, 60, nome)
+                texto = (dados["choices"][0]["message"].get("content") or "").strip()
+            except (FalhaClaude, KeyError, IndexError, TypeError) as e:
+                falhas.append(f"{nome}: {e}")
+                continue
+            if texto:
+                self.ultimo = nome
+                return texto
+            falhas.append(f"{nome}: sem texto")
+        raise FalhaClaude("Nenhum modelo gratuito do OpenRouter respondeu. " + "; ".join(falhas))
+
+
+class ModeloEmCadeia:
+    """Várias IAs em fila: se uma falha ou acaba a cota, a próxima assume.
+    Quando a resposta vem do Claude (o último da fila), ela avisa, porque ele gasta créditos."""
+
+    AVISO_CLAUDE = ("(Aviso: as outras IAs não responderam, então usei o Claude, "
+                    "que gasta créditos da Anthropic.) ")
+
+    def __init__(self, elos: list[tuple[str, object]]):
+        if not elos:
+            raise ValueError("A cadeia precisa de pelo menos uma IA com chave configurada.")
+        self.elos = elos
+        self.ultimo: str | None = None
+
+    def __call__(self, sistema_: str, mensagens: list[dict], modelo: str | None = None) -> str:
+        falhas = []
+        for nome, ia in self.elos:
+            try:
+                texto = ia(sistema_, mensagens, modelo) if modelo else ia(sistema_, mensagens)
+            except Exception as e:  # uma IA quebrada não pode derrubar a conversa
+                log.info("IA %s falhou: %s", nome, e)
+                falhas.append(f"{nome}: {e}")
+                continue
+            self.ultimo = nome
+            log.info("respondeu: %s", nome)
+            return self.AVISO_CLAUDE + texto if nome == "claude" else texto
+        raise FalhaClaude("Nenhuma IA respondeu. " + " | ".join(falhas))
+
+
+def cadeia_do_ambiente() -> ModeloEmCadeia:
+    """TANYA_CADEIA define a ordem (padrão gemini,openrouter,claude). Quem não tem chave fica de fora."""
+    chaves = {"gemini": "GEMINI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "claude": "ANTHROPIC_API_KEY"}
+    ordem = [n.strip().lower() for n in os.getenv("TANYA_CADEIA", "gemini,openrouter,claude").split(",")]
+    elos = []
+    for nome in ordem:
+        if nome not in chaves or not os.getenv(chaves[nome], "").strip():
+            continue
+        ia = {"gemini": ModeloGemini, "openrouter": ModeloOpenRouter, "claude": ModeloClaude}[nome]()
+        elos.append((nome, ia))
+    return ModeloEmCadeia(elos)
 
 
 @dataclass

@@ -239,6 +239,16 @@ class Aplicacao:
 
 class _Servidor(ThreadingMixIn, WSGIServer):
     daemon_threads = True
+    # No Windows, reaproveitar o endereço deixa VÁRIOS servidores escutarem a mesma porta, e cada
+    # pedido cai em qualquer um (inclusive num antigo). Assim, um segundo servidor falha ao ligar.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        import socket
+
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class _SemLog(WSGIRequestHandler):
@@ -255,10 +265,19 @@ def servicos_do_ambiente() -> nucleo.Servicos:
     from . import embeddings, extrator, reflexao, resumidor
     from .claude import novo_cliente
 
+    gerador = embeddings.Voyage() if os.getenv("VOYAGE_API_KEY") else None
+    # TANYA_PROVEDOR=gemini: a resposta vai pro Gemini e os processos de segundo plano
+    # (aprender, resumir, refletir) ficam desligados, porque eles usam o Claude
+    provedor = os.getenv("TANYA_PROVEDOR", "claude").lower()
+    if provedor == "gemini":
+        return nucleo.Servicos(modelo=nucleo.ModeloGemini(), gerador=gerador)
+    # TANYA_PROVEDOR=cadeia: Gemini, depois modelos gratuitos do OpenRouter, e o Claude por último
+    if provedor == "cadeia":
+        return nucleo.Servicos(modelo=nucleo.cadeia_do_ambiente(), gerador=gerador)
     cliente = novo_cliente()
     return nucleo.Servicos(
         modelo=nucleo.ModeloClaude(cliente),
-        gerador=embeddings.Voyage() if os.getenv("VOYAGE_API_KEY") else None,
+        gerador=gerador,
         extrator=extrator.ExtratorClaude(cliente),
         resumidor=resumidor.ResumidorClaude(cliente),
         reflexor=reflexao.ReflexorClaude(cliente))
@@ -269,7 +288,13 @@ def servir(porta: int = 8765) -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     s = servicos_do_ambiente()
-    app = Aplicacao(s, organizador=ensino.OrganizadorClaude(s.modelo.cliente))
+    # o ensino guiado usa o Claude; no modo Gemini ele fica desligado (o painel avisa)
+    cliente = getattr(s.modelo, "cliente", None)
+    app = Aplicacao(s, organizador=ensino.OrganizadorClaude(cliente) if cliente else None)
+    if not cliente:
+        elos = [n for n, _ in getattr(s.modelo, "elos", [])] or ["gemini"]
+        print(f"IAs em uso, nesta ordem: {', '.join(elos)}. "
+              "Aprender, resumir, refletir e o ensino guiado ficam desligados (usam o Claude).")
     if contas.acesso_amplo():
         print("AVISO: o servidor está usando um login com poder total no banco. "
               "Crie o limitado com: python -m cerebro acesso-servidor")

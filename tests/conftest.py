@@ -16,6 +16,13 @@ from cerebro import contas, db  # noqa: E402
 SENHA = "senha-de-teste-123"
 
 
+@pytest.fixture(autouse=True)
+def modo_nuvem_nos_testes_antigos(monkeypatch):
+    """O padrão agora é o cérebro próprio; os testes antigos cobrem o modo nuvem.
+    Os testes do modo próprio (test_tanya_local.py) tiram esta variável."""
+    monkeypatch.setenv("TANYA_NUVEM", "1")
+
+
 @pytest.fixture(scope="session")
 def pasta_banco(tmp_path_factory):
     return tmp_path_factory.mktemp("pg")

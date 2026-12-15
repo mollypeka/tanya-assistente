@@ -5,7 +5,7 @@ const CATEGORIAS = ["fato_usuario", "preferencia", "assunto", "projeto", "ensina
   "correcao", "objetivo", "conhecimento", "contexto"];
 const ESTADOS = ["ativa", "desatualizada", "arquivada"];
 let token = sessionStorage.getItem("token") || "";
-let abaAtual = "Visão geral";
+let abaAtual = "Conversar";
 
 function el(tag, props = {}, ...filhos) {
   const e = Object.assign(document.createElement(tag), props);
@@ -99,7 +99,97 @@ function memoria(m) {
 
 const filtro = { texto: "", categoria: "", estado: "ativa" };
 
+// ------------------------------ CONVERSAR ------------------------------
+// A conversa fica viva enquanto a página estiver aberta, mesmo trocando de aba.
+const chat = { conversaId: null, falas: [], voz: localStorage.getItem("voz") !== "0", lista: null };
+const MARCA = /\[\s*[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ,'-]{0,40}\]|<\/?(?:whisper|emphasis|soft|fast|slow|stress|forceful)>/gi;
+const semMarcas = (t) => t.replace(MARCA, "").replace(/\s{2,}/g, " ").trim();
+
+// As marcas de tom mudam a voz do navegador: sussurro mais baixo, tom mais alto ou mais baixo.
+function ajusteDaMarca(marca, a) {
+  const m = marca.toLowerCase();
+  if (/whisper|soft|quieter/.test(m)) { a.volume = 0.45; a.rate = 0.9; }
+  if (/higher pitch|excited|shout|louder|angry/.test(m)) { a.pitch = 1.45; a.rate = 1.08; }
+  if (/lower pitch|sad|calm|sigh/.test(m)) { a.pitch = 0.75; a.rate = 0.92; }
+  if (/sarcastic|disdain/.test(m)) { a.rate = 0.95; }
+  if (/^\[/.test(m) === false && /^<\//.test(m)) { Object.assign(a, { volume: 1, pitch: 1.1, rate: 1 }); }
+}
+
+function falar(texto) {
+  if (!chat.voz || !("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const voz = speechSynthesis.getVoices().find((v) => /pt[-_]BR/i.test(v.lang));
+  const ajuste = { volume: 1, pitch: 1.1, rate: 1 };
+  const partes = texto.split(new RegExp(`(${MARCA.source})`, "gi"));
+  for (const parte of partes) {
+    if (!parte) continue;
+    if (new RegExp(`^(${MARCA.source})$`, "i").test(parte)) { ajusteDaMarca(parte, ajuste); continue; }
+    const limpo = parte.replace(/\s{2,}/g, " ").trim();
+    if (!limpo) continue;
+    const u = new SpeechSynthesisUtterance(limpo);
+    Object.assign(u, ajuste, { lang: "pt-BR" });
+    if (voz) u.voice = voz;
+    speechSynthesis.speak(u);
+  }
+}
+
+function balao(quem, texto, meta) {
+  return el("div", { className: "fala " + quem },
+    el("div", { textContent: texto }), meta ? el("div", { className: "meta", textContent: meta }) : null);
+}
+
+async function enviarFala(texto) {
+  texto = texto.trim();
+  if (!texto) return;
+  chat.falas.push(balao("eu", texto));
+  const pensando = balao("ela", "…");
+  chat.falas.push(pensando);
+  chat.lista?.replaceChildren(...chat.falas);
+  pensando.scrollIntoView({ block: "end" });
+  try {
+    const r = await api("/conversar", { fala: texto, conversa_id: chat.conversaId, dispositivo: "celular-navegador" });
+    chat.conversaId = r.conversa_id;
+    const fontes = r.fontes && r.fontes.length ? "fonte: " + r.fontes.join(", ") : "";
+    chat.falas[chat.falas.indexOf(pensando)] = balao("ela", semMarcas(r.resposta), fontes);
+    falar(r.resposta);
+  } catch (e) {
+    chat.falas[chat.falas.indexOf(pensando)] = balao("ela erro", "Não consegui responder: " + e.message);
+  }
+  chat.lista?.replaceChildren(...chat.falas);
+  chat.lista?.lastElementChild?.scrollIntoView({ block: "end" });
+}
+
+function telaConversa() {
+  chat.lista = el("div", { className: "conversa" }, ...chat.falas);
+  const campo = el("input", { placeholder: "Fale com a Tanya…", autocomplete: "off", enterKeyHint: "send" });
+  const enviar = () => { const t = campo.value; campo.value = ""; enviarFala(t); };
+  campo.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); enviar(); } });
+  const Reconhecer = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mic = Reconhecer ? el("button", { type: "button", textContent: "🎤", title: "Falar",
+    onclick: () => {
+      const rec = new Reconhecer();
+      rec.lang = "pt-BR";
+      rec.interimResults = false;
+      mic.classList.add("ouvindo");
+      rec.onresult = (ev) => enviarFala(ev.results[0][0].transcript);
+      rec.onerror = (ev) => avisar("Microfone: " + ev.error);
+      rec.onend = () => mic.classList.remove("ouvindo");
+      window.speechSynthesis?.cancel();
+      rec.start();
+    } }) : null;
+  const voz = el("label", { className: "meta" },
+    el("input", { type: "checkbox", checked: chat.voz,
+      onchange: (ev) => { chat.voz = ev.target.checked; localStorage.setItem("voz", chat.voz ? "1" : "0");
+        if (!chat.voz) window.speechSynthesis?.cancel(); } }), " voz");
+  const barra = el("div", { className: "barra-fala" }, campo, mic,
+    el("button", { type: "button", textContent: "Enviar", onclick: enviar }));
+  setTimeout(() => campo.focus(), 0);
+  return [chat.lista, barra, voz,
+    el("p", { className: "meta", textContent: "Para parar a voz, toque em 🎤 ou desmarque \"voz\"." })];
+}
+
 const ABAS = {
+  async "Conversar"() { return telaConversa(); },
   async "Visão geral"() {
     const r = await api("/api/resumo");
     return [

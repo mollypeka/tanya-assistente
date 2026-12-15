@@ -11,7 +11,7 @@ ElevenLabs) foi testada ainda**, por falta das chaves. Nada foi hospedado.
 - Aprendizado por correção, preferência, ensino aprovado e documentos (PDF, DOCX, TXT, MD, CSV)
 - Reflexão, manutenção que só sugere, limites diários e registro de execuções
 - Núcleo com Claude, API, ligação com o `assistente.py`
-- Voz ElevenLabs com áudio em streaming, ajustes e interrupção
+- Voz ElevenLabs ou Fish Audio com áudio em streaming, ajustes e interrupção
 - Painel CÉREBRO com dados reais, exportação e exclusão
 - Login limitado no banco, auditoria, limites de tentativas e de pedidos
 
@@ -63,7 +63,7 @@ Testes que falharam na versão final: nenhum.
 |---|---|---|
 | Anthropic (Claude) | responder, aprender, resumir, refletir | falas e memórias relevantes |
 | Voyage AI (opcional) | busca por significado | textos das memórias, documentos e perguntas |
-| ElevenLabs (opcional) | voz | o texto das respostas |
+| ElevenLabs ou Fish Audio (opcional) | voz | o texto das respostas |
 | Google / Android | reconhecimento de voz (já existia) | o áudio |
 | Gemini, OpenRouter, OpenAI, Edge | modo antigo, sem o cérebro | como antes |
 

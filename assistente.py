@@ -43,9 +43,8 @@ VOZ_OPENAI = os.getenv("ASSISTENTE_VOZ_OPENAI", "marin")  # femininas: marin, co
 VOZ_OPENAI_MODELO = os.getenv("ASSISTENTE_VOZ_MODELO", "gpt-4o-mini-tts-2025-12-15")
 TOM_DE_VOZ = os.getenv("ASSISTENTE_TOM", (
     "Fale em português do Brasil, com sotaque brasileiro natural. "
-    "Voz de uma garota jovem, mas com postura de oficial militar veterana: firme, seca, "
-    "controlada e bem articulada, ritmo de comando. Leve sarcasmo frio nas ironias, "
-    "um toque de orgulho. Nunca soe fofa nem infantil."
+    "Voz de uma garota de 16 anos, esperta e debochada: tom seco e irônico, natural, "
+    "com um pouco de tédio fingido e orgulho. Nunca soe militar, fofa nem infantil."
 ))
 # Voz grátis (Microsoft Edge). Estilos de garota jovem: teste com  tanya --testar-voz
 ESTILOS_VOZ = {
@@ -74,6 +73,24 @@ ARQ_PERSONALIDADE = PASTA / "personalidade.txt"  # edite este arquivo para mudar
 DORA_PASTA = PASTA / "dora"
 
 
+# ------------------------------ CÉREBRO PRÓPRIO ------------------------------
+# Por padrão a Tanya pensa só com o cérebro dela, que roda no Ollama deste computador:
+# nenhuma IA de fora responde por ela, e cérebro, ouvido e voz funcionam sem internet.
+# TANYA_NUVEM=1 volta para as IAs da nuvem (Gemini, OpenRouter, Claude) e as vozes online.
+LOCAL_URL = os.getenv("TANYA_LOCAL_URL", "http://127.0.0.1:11434").strip().rstrip("/")
+LOCAL_MODELO = os.getenv("TANYA_MODELO", "tanya").strip()
+
+
+def so_local() -> bool:
+    return os.getenv("TANYA_NUVEM", "").strip() != "1"
+
+
+def voz_fish_no_modo_proprio() -> bool:
+    """TANYA_VOZ_FISH=1: o cérebro continua só dela, mas a fala sai com a voz da Fish Audio.
+    A Fish só lê o texto que a Tanya já escreveu; sem internet, a Dora assume."""
+    return os.getenv("TANYA_VOZ_FISH", "").strip() == "1"
+
+
 # ------------------------------ CÉREBRO NO SERVIDOR (opcional) ------------------------------
 # Com TANYA_CEREBRO_URL definida, quem pensa e lembra é o servidor do cérebro (CEREBRO.md).
 # Sem ela, tudo funciona como antes, com o cofre do Obsidian.
@@ -82,6 +99,8 @@ _conversa_id = None
 
 
 def url_cerebro() -> str:
+    if so_local():  # o servidor do cérebro usa IAs da nuvem: no modo próprio fica desligado
+        return ""
     return os.getenv("TANYA_CEREBRO_URL", "").strip().rstrip("/")
 
 
@@ -199,7 +218,7 @@ def preparar_cofre() -> None:
     if not leia.exists():
         leia.write_text(
             "# Cérebro da Tanya\n\n"
-            "Este cofre é a memória da Major [[Tanya]]. Ela escreve aqui sozinha.\n\n"
+            "Este cofre é a memória da [[Tanya]]. Ela escreve aqui sozinha.\n\n"
             "- [[Tanya]]: quem ela é e o que descobriu sobre si mesma\n"
             "- [[Comandante]]: o que ela sabe sobre você\n"
             "- [[Estado]]: o humor dela agora\n"
@@ -215,7 +234,7 @@ def preparar_cofre() -> None:
         )
     if not (COFRE / "Tanya.md").exists():
         (COFRE / "Tanya.md").write_text(
-            "# Tanya\n\nSou a Major Tanya Degurechaff, assistente do [[Comandante]].\n"
+            "# Tanya\n\nSou a Tanya Degurechaff, 16 anos, assistente do [[Comandante]].\n"
             "Meu humor atual fica em [[Estado]].\n\n## O que descobri sobre mim\n",
             encoding="utf-8",
         )
@@ -571,6 +590,38 @@ def pedir_compat(mensagens: list) -> str:
     raise FalhaCerebro(erro)
 
 
+def pedir_local(mensagens: list, enviar=None) -> str:
+    """Pergunta ao cérebro próprio (Ollama). Só aceita endereço deste aparelho ou https."""
+    import urllib.parse
+
+    import httpx
+
+    partes = urllib.parse.urlsplit(LOCAL_URL)
+    local = partes.hostname in ("127.0.0.1", "localhost", "::1")
+    if partes.scheme != "https" and not (partes.scheme == "http" and local):
+        raise FalhaCerebro("TANYA_LOCAL_URL precisa ser deste computador (ou https).")
+    corpo = {"model": LOCAL_MODELO, "messages": mensagens, "stream": False,
+             "think": False}  # sem o raciocínio escondido: responde mais rápido, bom para voz
+    try:
+        r = (enviar or httpx.post)(f"{LOCAL_URL}/api/chat", json=corpo, timeout=300)
+    except httpx.HTTPError as e:
+        print(f"  [cérebro próprio] o Ollama não respondeu: {e}")
+        raise FalhaCerebro("Meu cérebro está desligado. Abra o Ollama e fala de novo.")
+    if r.status_code == 404:
+        print(f"  [cérebro próprio] o modelo '{LOCAL_MODELO}' não está no Ollama ({r.text[:200]})")
+        raise FalhaCerebro(f"Não achei meu cérebro, o modelo {LOCAL_MODELO}, no Ollama.")
+    if r.status_code != 200:
+        print(f"  [cérebro próprio] erro {r.status_code}: {r.text[:300]}")
+        raise FalhaCerebro("Meu cérebro travou agora. Tenta de novo.")
+    try:
+        texto = (r.json().get("message") or {}).get("content") or ""
+    except ValueError:
+        texto = ""
+    if not texto.strip():
+        raise FalhaCerebro("Deu branco. Fala de novo?")
+    return texto
+
+
 historico_compat: list = []  # conversa em texto simples, para a outra IA continuar de onde parou
 
 
@@ -612,7 +663,7 @@ def montar_sistema() -> str:
     reflexao = ultima_reflexao() or "(nenhuma ainda)"
     hoje = datetime.date.today().strftime("%d/%m/%Y")
     personalidade = ARQ_PERSONALIDADE.read_text(encoding="utf-8").strip() if ARQ_PERSONALIDADE.exists() else ""
-    if usa_gemini():
+    if so_local() or usa_gemini():
         pesquisa = "- Você não tem acesso à internet: para notícias, preços e clima de hoje, avise que não consegue ver informação em tempo real."
     else:
         pesquisa = "- Use a pesquisa na internet quando a pergunta depender de informação atual (notícias, preços, clima, resultados)."
@@ -662,8 +713,18 @@ def pensar_compat(pedido: str) -> str:
     )
 
 
+def pensar_local(pedido: str) -> str:
+    return pedir_local(
+        [{"role": "system", "content": sistema_atual}]
+        + historico_compat[-20:]
+        + [{"role": "user", "content": pedido}]
+    )
+
+
 def cerebros() -> list:
-    """Ordem de tentativa: Gemini (grátis) > outra IA (OpenRouter grátis) > Claude (pago)."""
+    """Modo próprio: só o cérebro dela. Na nuvem: Gemini > outra IA (OpenRouter) > Claude."""
+    if so_local():
+        return [("cérebro próprio", pensar_local)]  # sem reserva: nenhuma IA responde por ela
     lista = []
     if usa_gemini():
         lista.append(("Gemini", pensar_gemini))
@@ -700,7 +761,7 @@ def pensar(fala: str) -> str:
             print(f"  [cérebro] {nome} falhou, tentando {lista[i + 1][0]}...")
     texto = limpar_para_fala(guardar_no_cerebro(texto))
     historico_compat.extend([{"role": "user", "content": fala}, {"role": "assistant", "content": texto}])
-    anotar_diario(fala, texto)
+    anotar_diario(fala, voz.sem_tons(texto))
     trocas += 1
     return texto
 
@@ -742,6 +803,8 @@ def refletir() -> None:
 def pensar_sozinha(sistema: str, pedido: str) -> str | None:
     """Uma pergunta avulsa ao cérebro, fora da conversa (usada na reflexão)."""
     try:
+        if so_local():
+            return pedir_local([{"role": "system", "content": sistema}, {"role": "user", "content": pedido}])
         if usa_gemini():
             passo = {"type": "user_input", "content": [{"type": "text", "text": pedido}]}
             r, _ = chamar_gemini(sistema, [passo])
@@ -909,7 +972,9 @@ def verificar_chave() -> None:
 
 def limpar_para_fala(texto: str) -> str:
     texto = re.sub(r"https?://\S+", "", texto)
-    texto = re.sub(r"[*#_`>|]", "", texto)
+    # tira markdown, mas guarda as marcas de tom como <whisper>...</whisper>
+    partes = re.split(f"({voz._ESCOPO.pattern})", texto, flags=re.I)
+    texto = "".join(p if i % 2 else re.sub(r"[*#_`<>|]", "", p) for i, p in enumerate(partes))
     return re.sub(r"\s+", " ", texto).strip()
 
 
@@ -918,16 +983,19 @@ _mixer_pronto = False
 
 
 def falar(texto: str) -> None:
-    print(f"{NOME}: {texto}")
-    if not texto:
+    """O texto pode ter marcas de tom ([whispering] etc.): só a voz principal as usa."""
+    limpo = voz.sem_tons(texto)
+    print(f"{NOME}: {limpo}")
+    if not limpo:
         return
     with voz.Interruptor() as parar:
-        if voz.configurada() and falar_elevenlabs(texto, parar):
+        nuvem_ok = not so_local() or voz_fish_no_modo_proprio()
+        if voz.configurada() and nuvem_ok and falar_elevenlabs(texto, parar):
             return
         if NO_CELULAR:
-            falar_celular(texto, parar)
+            falar_celular(limpo, parar)
         else:
-            falar_pc(texto, parar)
+            falar_pc(limpo, parar)
 
 
 _aviso_elevenlabs = False
@@ -939,14 +1007,14 @@ def falar_elevenlabs(texto: str, parar) -> bool:
     try:
         if NO_CELULAR:
             if not shutil.which("mpv"):
-                raise voz.FalhaVoz("no celular a ElevenLabs precisa do mpv (pkg install mpv)")
+                raise voz.FalhaVoz("no celular essa voz precisa do mpv (pkg install mpv)")
             voz.falar_no_celular(texto, parar)
         else:
             voz.falar_no_pc(texto, parar)
         return True
     except Exception as e:
-        print(f"  [voz ElevenLabs falhou] {e}")
-        if getattr(e, "tocou", False) or os.getenv("ELEVENLABS_SEM_RESERVA") == "1":
+        print(f"  [voz {voz.nome_do_servico()} falhou] {e}")
+        if getattr(e, "tocou", False) or voz.sem_reserva():
             return True  # o texto está na tela
         if not _aviso_elevenlabs:
             _aviso_elevenlabs = True
@@ -1059,12 +1127,15 @@ def gerar_dora(texto: str, arq: Path) -> bool:
 
 def gerar_audio(texto: str, base: Path) -> Path | None:
     """Gera o arquivo de som da fala e devolve o caminho (ou None se nenhuma voz funcionar).
-    Ordem: Dora (se estilo 6) > OpenAI (se houver chave) > Microsoft Edge."""
+    Modo próprio: só a Dora, que roda no aparelho (se falhar, a resposta fica só na tela).
+    Na nuvem: Dora (se estilo 6) > OpenAI (se houver chave) > Microsoft Edge."""
     global _aviso_openai
-    if USAR_DORA and not _kokoro_falhou:
+    if (USAR_DORA or so_local()) and not _kokoro_falhou:
         wav = base.with_suffix(".wav")
         if gerar_dora(texto, wav):
             return wav
+    if so_local():
+        return None
     arq = base.with_suffix(".mp3")
     chave = os.getenv("OPENAI_API_KEY", "").strip()
     if chave and not _aviso_openai:
@@ -1197,6 +1268,8 @@ def ouvir_pc() -> str:
             audio = _rec.listen(fonte, timeout=10, phrase_time_limit=20)
         except sr.WaitTimeoutError:
             return ""
+    if so_local():
+        return transcrever_local(audio.get_raw_data(convert_rate=16000, convert_width=2))
     try:
         return _rec.recognize_google(audio, language="pt-BR")
     except sr.UnknownValueError:
@@ -1206,6 +1279,86 @@ def ouvir_pc() -> str:
         return ""
 
 
+# Ouvido próprio: Whisper (código aberto) rodando neste PC, na placa de vídeo se der.
+OUVIDO_MODELO = os.getenv("TANYA_OUVIDO_MODELO", "large-v3-turbo")
+# frases que o Whisper inventa quando só ouve silêncio ou ruído
+_ALUCINACOES = ("legendas pela comunidade", "amara.org", "obrigado por assistir", "inscreva-se",
+                "legenda adriana", "transcrição e legendas")
+_whisper = None
+_whisper_falhou = False
+
+
+def _ligar_cuda_do_venv() -> None:
+    """As bibliotecas da NVIDIA vêm por pip (nvidia-cublas-cu12, nvidia-cudnn-cu12)."""
+    import glob
+    import site
+
+    for base in site.getsitepackages():
+        for pasta in glob.glob(os.path.join(base, "nvidia", "*", "bin")):
+            if hasattr(os, "add_dll_directory"):
+                os.add_dll_directory(pasta)
+            os.environ["PATH"] = pasta + os.pathsep + os.environ.get("PATH", "")
+
+
+def carregar_whisper():
+    global _whisper, _whisper_falhou
+    if _whisper is not None or _whisper_falhou:
+        return _whisper
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        print("  [ouvido] falta o faster-whisper: pip install -r requirements.txt")
+        _whisper_falhou = True
+        return None
+    _ligar_cuda_do_venv()
+    print("  [ouvido] carregando o Whisper (a primeira vez demora)...")
+    for aparelho, tipo, modelo in (("cuda", "float16", OUVIDO_MODELO), ("cpu", "int8", "small")):
+        for so_do_disco in (True, False):  # baixado uma vez, depois funciona sem internet
+            try:
+                m = WhisperModel(modelo, device=aparelho, compute_type=tipo, local_files_only=so_do_disco)
+                import numpy as np
+
+                m.transcribe(np.zeros(16000, dtype=np.float32), language="pt")  # testa a placa de verdade
+                print(f"  [ouvido] Whisper {modelo} pronto ({'placa de vídeo' if aparelho == 'cuda' else 'processador'})")
+                _whisper = m
+                return m
+            except Exception as e:
+                erro = e
+        print(f"  [ouvido] Whisper em {aparelho} não funcionou: {erro}")
+    _whisper_falhou = True
+    return None
+
+
+def transcrever_local(pcm16: bytes) -> str:
+    """Áudio 16 kHz mono (16 bits) -> texto em português, sem sair do PC."""
+    m = carregar_whisper()
+    if m is None or not pcm16:
+        return ""
+    import numpy as np
+
+    amostras = np.frombuffer(pcm16[:len(pcm16) - len(pcm16) % 2], dtype=np.int16).astype(np.float32) / 32768
+    try:
+        partes, _ = m.transcribe(amostras, language="pt", beam_size=1, vad_filter=True,
+                                 condition_on_previous_text=False,
+                                 initial_prompt=f"Conversa com a {NOME.split()[0]}.")
+        texto = " ".join(p.text.strip() for p in partes).strip()
+    except Exception as e:
+        print(f"  [ouvido] não consegui entender: {e}")
+        return ""
+    return "" if any(a in texto.lower() for a in _ALUCINACOES) else texto
+
+
+def tem_microfone() -> bool:
+    try:
+        import speech_recognition as sr
+
+        with sr.Microphone():
+            return True
+    except Exception as e:  # sem aparelho, sem permissão ou sem a biblioteca
+        print(f"  [microfone] não encontrado ({e})")
+        return False
+
+
 # ------------------------------ LOOP PRINCIPAL ------------------------------
 DESPEDIDAS = ("desligar", "pode desligar", "tchau", "até logo", "encerrar")
 
@@ -1213,9 +1366,17 @@ DESPEDIDAS = ("desligar", "pode desligar", "tchau", "até logo", "encerrar")
 def testar_voz() -> None:
     """Toca todos os estilos de voz para você escolher o seu."""
     global VOZ, TOM_HZ, VELOCIDADE, USAR_DORA
-    frase = "Major Tanya Degurechaff se apresentando, Comandante. Missão cumprida."
+    frase = "Oi, idiota. Tanya aqui. Vamos ver qual é o problema de hoje."
+    if so_local() and not (voz_fish_no_modo_proprio() and voz.configurada()):
+        print(f"\n--- Voz Dora (roda neste aparelho), velocidade {DORA_VELOCIDADE}")
+        print("  Para mudar a velocidade: ASSISTENTE_DORA_VELOCIDADE (ex.: 1.15 mais rápida, 0.95 mais calma)")
+        falar(frase)
+        return
     if voz.configurada():
-        print("\n--- Voz ElevenLabs (a configurada)")
+        print(f"\n--- Voz {voz.nome_do_servico()} (a configurada), com tons")
+        frase = ("[sarcastic] Oi, idiota. Tanya aqui. [whispering] Vou te contar um segredo... "
+                 "[higher pitch] Você esqueceu de novo?! [lower pitch][calm] Tudo bem. Vamos resolver.")
+        print(f"  {frase}")
         with voz.Interruptor() as parar:
             falar_elevenlabs(frase, parar)
         return
@@ -1225,9 +1386,9 @@ def testar_voz() -> None:
         falar(f"Estilo 6. {frase}")
         USAR_DORA = False
         time.sleep(0.5)
-    for n, (voz, tom, vel) in ESTILOS_VOZ.items():
-        VOZ, TOM_HZ, VELOCIDADE = voz, tom, vel
-        print(f"\n--- Estilo {n}: {voz}, tom {tom}, velocidade {vel}")
+    for n, (nome_voz, tom, vel) in ESTILOS_VOZ.items():  # "voz" é o módulo
+        VOZ, TOM_HZ, VELOCIDADE = nome_voz, tom, vel
+        print(f"\n--- Estilo {n}: {nome_voz}, tom {tom}, velocidade {vel}")
         falar(f"Estilo {n}. {frase}")
         time.sleep(0.5)
     print("\nGostou de algum? Salve o número escolhido (exemplo com o estilo 3):")
@@ -1249,8 +1410,16 @@ def main() -> None:
         entrar_no_cerebro()
         return
     modo_texto = "--texto" in sys.argv
+    if not modo_texto and not NO_CELULAR and not tem_microfone():
+        print("  [modo digitado] Escreva e aperte Enter. Para falar por voz, conecte um microfone.")
+        modo_texto = True
     apertar_enter = NO_CELULAR and "--continuo" not in sys.argv and not modo_texto
-    if url_cerebro():
+    if so_local():
+        print(f"  [cérebro] só o cérebro próprio: modelo '{LOCAL_MODELO}' no Ollama ({LOCAL_URL})."
+              " Nenhuma IA de fora responde por ela.")
+        if not modo_texto and not NO_CELULAR:
+            carregar_whisper()  # carrega o ouvido antes da primeira fala
+    elif url_cerebro():
         print(f"  [cérebro] servidor: {url_cerebro()}")
     elif usa_gemini() or usa_compat():
         print(f"  [cérebro] ordem: {' > '.join(n for n, _ in cerebros())}")
@@ -1275,11 +1444,11 @@ def main() -> None:
 
 def conversar(modo_texto: bool, apertar_enter: bool) -> None:
     if modo_texto:
-        falar(f"Major {NOME} se apresentando, Comandante. Aguardo ordens por escrito.")
+        falar("Oi, amigo. Vai digitando, que eu finjo que não estou ocupada.")
     elif apertar_enter:
-        falar(f"Major {NOME} se apresentando, Comandante. Aperte Enter e dê a ordem.")
+        falar("Aperta Enter e fala, Fábio desgraçado. Eu aguento.")
     else:
-        falar(f"Major {NOME} se apresentando, Comandante. Chame Tanya e dê a ordem.")
+        falar("Oi, idiota. Me chama de Tanya quando precisar. E vai precisar.")
 
     ativa_ate = 0.0
     while True:
@@ -1308,12 +1477,12 @@ def conversar(modo_texto: bool, apertar_enter: bool) -> None:
                     resto = re.sub(re.escape(p), "", resto, flags=re.I)
                 resto = resto.strip(" ,.!?")
                 if not resto:
-                    falar("Às ordens, Comandante.")
+                    falar("Fala. Tô ouvindo, infelizmente.")
                     ativa_ate = time.time() + SEGUNDOS_CONVERSA
                     continue
 
         if len(baixa) < 40 and any(p in baixa for p in DESPEDIDAS):
-            falar("Entendido. Encerrando operações. Dispensada, Comandante.")
+            falar("Já vai? Que pena. Quase senti alguma coisa. Tchau, amigo.")
             break
         if "esqueça tudo" in baixa or "apague sua memória" in baixa:
             if url_cerebro():  # apagar o banco de vez não se faz só com uma frase falada

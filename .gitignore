@@ -10,3 +10,6 @@ Cerebro-Tanya/
 cerebro-backups/
 *.dump
 dora/
+
+# Modelfiles da Tanya (caminhos deste PC)
+tanya/

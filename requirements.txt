@@ -4,3 +4,9 @@ edge-tts
 pygame
 SpeechRecognition
 pyaudio
+# Tanya própria (sem IA de fora): ouvido Whisper e voz Dora, rodando no PC
+numpy
+faster-whisper
+kokoro-onnx
+nvidia-cublas-cu12; sys_platform == "win32"
+nvidia-cudnn-cu12>=9,<10; sys_platform == "win32"

@@ -24,7 +24,10 @@ def ambiente(monkeypatch, tmp_path):
     monkeypatch.setenv("ELEVENLABS_API_KEY", "chave-de-teste")
     monkeypatch.setenv("ELEVENLABS_VOICE_ID", "vozDeTeste123")
     for nome in ("ELEVENLABS_MODELO", "ELEVENLABS_VELOCIDADE", "ELEVENLABS_ESTABILIDADE",
-                 "ELEVENLABS_LIMITE_CARACTERES_DIA", "ELEVENLABS_SEM_RESERVA"):
+                 "ELEVENLABS_LIMITE_CARACTERES_DIA", "ELEVENLABS_SEM_RESERVA", "FISH_API_KEY",
+                 "FISH_VOICE_ID", "FISH_MODELO", "FISH_VELOCIDADE", "FISH_TEMPERATURA",
+                 "ASSISTENTE_VOZ_SERVICO", "ASSISTENTE_VOZ_SEM_RESERVA",
+                 "ASSISTENTE_VOZ_LIMITE_CARACTERES_DIA", "ASSISTENTE_VOZ_TONS"):
         monkeypatch.delenv(nome, raising=False)
     monkeypatch.setattr(voz, "ARQ_USO", tmp_path / "uso.json")
     monkeypatch.setattr(assistente, "_aviso_elevenlabs", False)
@@ -129,3 +132,108 @@ def test_sem_elevenlabs_nada_muda(monkeypatch):
     monkeypatch.setattr(assistente, "falar_pc", lambda t, parar=None: ditas.append(t))
     assistente.falar("Oi.")
     assert ditas == ["Oi."]
+
+
+def test_fish_audio(monkeypatch):
+    monkeypatch.setenv("FISH_API_KEY", "chave-fish-de-teste")
+    monkeypatch.setenv("FISH_VOICE_ID", "vozfish1234567890")
+    assert voz.servico() == "elevenlabs"  # com as duas, a ElevenLabs continua sendo a principal
+    monkeypatch.setenv("ASSISTENTE_VOZ_SERVICO", "fish")
+    pedidos, saida = [], []
+
+    def enviar(pedido, timeout):
+        pedidos.append(pedido)
+        return Resposta(bytes(5000))
+
+    voz.tocar_pcm("Olá.", saida.append, lambda: False, enviar)
+    p = pedidos[0]
+    assert p.full_url == "https://api.fish.audio/v1/tts" and len(b"".join(saida)) == 5000
+    assert p.get_header("Authorization") == "Bearer chave-fish-de-teste"
+    assert p.get_header("Model") == "s3-pro-free" and p.get_header("Xi-api-key") is None
+    corpo = json.loads(p.data)
+    assert corpo["reference_id"] == "vozfish1234567890"
+    assert (corpo["format"], corpo["sample_rate"]) == ("pcm", 24000)
+
+    resposta = Resposta(json.dumps({"items": [{"_id": "abc", "title": "Minha voz"}]}).encode())
+    assert voz.listar_vozes(lambda p, timeout: resposta) == [("abc", "Minha voz")]
+
+    monkeypatch.delenv("ELEVENLABS_API_KEY")
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID")
+    monkeypatch.delenv("ASSISTENTE_VOZ_SERVICO")
+    assert voz.configurada() and voz.servico() == "fish"
+
+
+FALA_COM_TONS = "[sarcastic] Ah, claro. <whisper>Que gênio.</whisper> [higher pitch] Sério?"
+
+
+def _texto_enviado(monkeypatch, texto):
+    pedidos = []
+    voz.tocar_pcm(texto, lambda d: None, lambda: False,
+                  lambda p, timeout: pedidos.append(p) or Resposta(bytes(10)))
+    return json.loads(pedidos[0].data)["text"]
+
+
+def test_tons_na_fish(monkeypatch):
+    monkeypatch.setenv("ASSISTENTE_VOZ_SERVICO", "fish")
+    monkeypatch.setenv("FISH_API_KEY", "chave-fish-de-teste")
+    monkeypatch.setenv("FISH_VOICE_ID", "vozfish1234567890")
+    assert _texto_enviado(monkeypatch, FALA_COM_TONS) == FALA_COM_TONS  # s3 entende tudo
+    monkeypatch.setenv("FISH_MODELO", "s1")
+    assert _texto_enviado(monkeypatch, FALA_COM_TONS) == (
+        "(sarcastic) Ah, claro. Que gênio. (higher pitch) Sério?")
+    monkeypatch.setenv("ASSISTENTE_VOZ_TONS", "0")
+    assert _texto_enviado(monkeypatch, FALA_COM_TONS) == "Ah, claro. Que gênio. Sério?"
+
+
+def test_tons_na_elevenlabs(monkeypatch):
+    # o modelo padrão leria as marcas em voz alta: elas saem
+    assert _texto_enviado(monkeypatch, FALA_COM_TONS) == "Ah, claro. Que gênio. Sério?"
+    monkeypatch.setenv("ELEVENLABS_MODELO", "eleven_v3")
+    assert _texto_enviado(monkeypatch, FALA_COM_TONS) == (
+        "[sarcastic] Ah, claro. [whispers] Que gênio. Sério?")
+
+
+def test_tela_e_voz_reserva_sem_marcas(monkeypatch, capsys):
+    monkeypatch.delenv("ELEVENLABS_API_KEY")
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID")
+    ditas = []
+    monkeypatch.setattr(assistente, "NO_CELULAR", False)
+    monkeypatch.setattr(assistente, "falar_pc", lambda t, parar=None: ditas.append(t))
+    texto = assistente.limpar_para_fala("**[whispering]** Oi, <whisper>idiota</whisper>.")
+    assert texto == "[whispering] Oi, <whisper>idiota</whisper>."
+    assistente.falar(texto)
+    assert ditas == ["Oi, idiota."] and f"{assistente.NOME}: Oi, idiota." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("com_servico", [True, False])
+def test_comando_testar_voz(monkeypatch, com_servico, tmp_path):
+    ditas = []
+    monkeypatch.setattr(assistente, "DORA_PASTA", tmp_path)  # sem a Dora baixada neste teste
+    if not com_servico:
+        monkeypatch.delenv("ELEVENLABS_API_KEY")
+        monkeypatch.delenv("ELEVENLABS_VOICE_ID")
+    monkeypatch.setattr(assistente, "falar", ditas.append)
+    monkeypatch.setattr(assistente, "falar_elevenlabs", lambda t, parar: ditas.append(t))
+    monkeypatch.setattr(assistente.time, "sleep", lambda s: None)
+    for nome in ("VOZ", "TOM_HZ", "VELOCIDADE", "USAR_DORA"):
+        monkeypatch.setattr(assistente, nome, getattr(assistente, nome))
+    assistente.testar_voz()
+    assert len(ditas) == (1 if com_servico else len(assistente.ESTILOS_VOZ))
+
+
+def test_sem_microfone_passa_para_o_modo_digitado(monkeypatch):
+    import speech_recognition
+
+    def sem_aparelho():
+        raise OSError("No Default Input Device Available")
+
+    modos = []
+    monkeypatch.setattr(speech_recognition, "Microphone", sem_aparelho)
+    monkeypatch.setattr(assistente, "NO_CELULAR", False)
+    monkeypatch.setattr(assistente, "preparar_cofre", lambda: None)
+    monkeypatch.setattr(assistente, "nova_conversa", lambda: None)
+    monkeypatch.setattr(assistente, "refletir", lambda: None)
+    monkeypatch.setattr(assistente, "conversar", lambda texto, enter: modos.append(texto))
+    monkeypatch.setattr(sys, "argv", ["assistente.py"])
+    assistente.main()
+    assert modos == [True]

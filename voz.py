@@ -1,4 +1,4 @@
-"""Voz ElevenLabs com streaming, e como interromper a fala.
+"""Voz ElevenLabs ou Fish Audio com streaming, e como interromper a fala.
 
 Só usa a biblioteca padrão; no computador o som sai pelo PyAudio (o mesmo do microfone) e no
 celular pelo mpv.
@@ -18,6 +18,7 @@ import urllib.request
 from pathlib import Path
 
 API = "https://api.elevenlabs.io"
+API_FISH = "https://api.fish.audio"
 TAXA = 24000  # pcm_24000 vale em todos os planos
 ARQ_USO = Path(__file__).resolve().parent / ".voz-uso.json"
 
@@ -32,8 +33,28 @@ def _env(nome: str) -> str:
     return os.getenv(nome, "").strip()
 
 
+def _tem(prefixo: str) -> bool:
+    return bool(_env(f"{prefixo}_API_KEY") or _env(f"{prefixo}_VOICE_ID"))
+
+
 def configurada() -> bool:
-    return bool(_env("ELEVENLABS_API_KEY") or _env("ELEVENLABS_VOICE_ID"))
+    return _tem("ELEVENLABS") or _tem("FISH")
+
+
+def servico() -> str:
+    """"elevenlabs" ou "fish". Com as duas configuradas, ASSISTENTE_VOZ_SERVICO decide."""
+    escolha = _env("ASSISTENTE_VOZ_SERVICO").lower()
+    if escolha in ("elevenlabs", "fish"):
+        return escolha
+    return "fish" if _tem("FISH") and not _tem("ELEVENLABS") else "elevenlabs"
+
+
+def nome_do_servico() -> str:
+    return "Fish Audio" if servico() == "fish" else "ElevenLabs"
+
+
+def sem_reserva() -> bool:
+    return "1" in (_env("ASSISTENTE_VOZ_SEM_RESERVA"), _env("ELEVENLABS_SEM_RESERVA"))
 
 
 def _numero(nome: str, padrao: float, minimo: float, maximo: float) -> float:
@@ -54,8 +75,9 @@ def ajustes() -> dict:
 
 
 def _contar_uso(caracteres: int) -> None:
-    """A ElevenLabs cobra por caractere: há um teto por dia neste aparelho."""
-    limite = int(_numero("ELEVENLABS_LIMITE_CARACTERES_DIA", 20000, 0, 10_000_000))
+    """Os serviços cobram pelo texto: há um teto por dia neste aparelho."""
+    padrao = _numero("ELEVENLABS_LIMITE_CARACTERES_DIA", 20000, 0, 10_000_000)
+    limite = int(_numero("ASSISTENTE_VOZ_LIMITE_CARACTERES_DIA", padrao, 0, 10_000_000))
     hoje = datetime.date.today().isoformat()
     try:
         uso = json.loads(ARQ_USO.read_text(encoding="utf-8"))
@@ -67,34 +89,110 @@ def _contar_uso(caracteres: int) -> None:
     ARQ_USO.write_text(json.dumps({"dia": hoje, "caracteres": usados + caracteres}), encoding="utf-8")
 
 
-def _pedir(caminho: str, corpo: dict | None = None, enviar=None):
-    chave = _env("ELEVENLABS_API_KEY")
+def _pedir(caminho: str, corpo: dict | None = None, enviar=None, cabecalhos=None):
+    fish = servico() == "fish"
+    nome_chave = "FISH_API_KEY" if fish else "ELEVENLABS_API_KEY"
+    chave = _env(nome_chave)
     if not chave:
-        raise FalhaVoz("falta ELEVENLABS_API_KEY")
+        raise FalhaVoz(f"falta {nome_chave}")
+    credencial = {"Authorization": f"Bearer {chave}"} if fish else {"xi-api-key": chave}
     pedido = urllib.request.Request(
-        API + caminho, None if corpo is None else json.dumps(corpo).encode(),
-        {"xi-api-key": chave, "Content-Type": "application/json"})
+        (API_FISH if fish else API) + caminho,
+        None if corpo is None else json.dumps(corpo).encode(),
+        {**credencial, "Content-Type": "application/json", **(cabecalhos or {})})
     try:
         return (enviar or urllib.request.urlopen)(pedido, timeout=30)
     except urllib.error.HTTPError as e:
-        motivo = {401: "chave recusada ou sem créditos", 404: "Voice ID não encontrado",
+        motivo = {401: "chave recusada ou sem créditos", 402: "sem crédito para este modelo",
+                  404: "Voice ID não encontrado",
                   429: "muitos pedidos"}.get(e.code, "pedido recusado")
         raise FalhaVoz(f"{motivo} (erro {e.code})") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise FalhaVoz("sem conexão com a ElevenLabs") from e
+        raise FalhaVoz(f"sem conexão com a {nome_do_servico()}") from e
 
 
 def listar_vozes(enviar=None) -> list[tuple[str, str]]:
-    """Vozes da sua conta, inclusive as que você adicionou pela Voice Library."""
+    """Vozes da sua conta. Na ElevenLabs, inclui as que você adicionou pela Voice Library."""
+    if servico() == "fish":
+        with _pedir("/model?self=true&page_size=100", enviar=enviar) as r:
+            return [(v["_id"], v["title"]) for v in json.load(r)["items"]]
     with _pedir("/v2/voices?page_size=100", enviar=enviar) as r:
         return [(v["voice_id"], v["name"]) for v in json.load(r)["voices"]]
 
 
+# ------------------------------ TOM DA FALA ------------------------------
+# A resposta pode trazer marcas de tom, como "[whispering] Não conta pra ninguém." ou
+# "<whisper>só pra você</whisper>". A voz é a mesma: muda só o jeito de falar.
+_MARCA = re.compile(r"\[\s*[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ,'-]{0,40}\]")
+_ESCOPO = re.compile(r"</?(?:whisper|emphasis|soft|fast|slow|stress|forceful)>", re.I)
+# ElevenLabs v3 tem nomes próprios; o que não está aqui ela não entende e é tirado
+_ELEVEN_V3 = {"whispering": "whispers", "whisper": "whispers", "whispers": "whispers",
+"soft tone": "softly",
+              "laughing": "laughs", "laugh": "laughs", "sighing": "sighs", "sigh": "sighs",
+              "shouting": "shouts", "sarcastic": "sarcastic", "excited": "excited",
+              "angry": "angry", "sad": "sad", "curious": "curious", "calm": "calm",
+              "confident": "confident", "embarrassed": "embarrassed", "disdainful": "dismissive"}
+
+
+def tons_ligados() -> bool:
+    return _env("ASSISTENTE_VOZ_TONS") != "0"
+
+
+def sem_tons(texto: str) -> str:
+    """O texto sem as marcas: para a tela e para as vozes que não entendem."""
+    texto = _ESCOPO.sub("", _MARCA.sub("", texto))
+    return re.sub(r"\s{2,}", " ", texto).strip()
+
+
+def _tons_fish(texto: str) -> str:
+    modelo = _env("FISH_MODELO") or "s3-pro-free"
+    if modelo == "s1":  # o antigo usa parênteses e não tem as marcas de trecho
+        return _ESCOPO.sub("", _MARCA.sub(lambda m: f"({m.group()[1:-1].strip()})", texto))
+    if modelo.startswith(("s3", "drama")):
+        return texto
+    return _ESCOPO.sub("", texto)  # s2: colchetes sim, marcas de trecho não
+
+
+def _tons_eleven(texto: str) -> str:
+    if not (_env("ELEVENLABS_MODELO") or "").startswith("eleven_v3"):
+        return sem_tons(texto)  # os outros modelos leriam a marca em voz alta
+
+    def trocar(m):
+        nome = _ELEVEN_V3.get(m.group()[1:-1].strip().lower())
+        return f"[{nome}]" if nome else ""
+
+    texto = _ESCOPO.sub("", re.sub(r"<whisper>", "[whispers] ", texto, flags=re.I))
+    return re.sub(r"\s{2,}", " ", _MARCA.sub(trocar, texto)).strip()
+
+
+def com_tons(texto: str) -> str:
+    """Passa as marcas para o jeito que o serviço configurado entende."""
+    if not tons_ligados():
+        return sem_tons(texto)
+    return _tons_fish(texto) if servico() == "fish" else _tons_eleven(texto)
+
+
+def _abrir_fish(texto: str, formato: str, enviar=None):
+    voz_id = _env("FISH_VOICE_ID")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,64}", voz_id):
+        raise FalhaVoz("FISH_VOICE_ID ausente ou inválido (veja --vozes)")
+    texto = com_tons(texto)[:4000]
+    _contar_uso(len(texto))
+    tipo, taxa = formato.split("_")[:2]  # "pcm_24000" ou "mp3_44100_128"
+    corpo = {"text": texto, "reference_id": voz_id, "format": tipo, "sample_rate": int(taxa),
+             "latency": "balanced", "temperature": _numero("FISH_TEMPERATURA", 0.7, 0, 1),
+             "prosody": {"speed": _numero("FISH_VELOCIDADE", 1.0, 0.5, 2.0)}}
+    # o padrão é o modelo gratuito: não gasta crédito sem você pedir
+    return _pedir("/v1/tts", corpo, enviar, {"model": _env("FISH_MODELO") or "s3-pro-free"})
+
+
 def _abrir_audio(texto: str, formato: str, enviar=None):
+    if servico() == "fish":
+        return _abrir_fish(texto, formato, enviar)
     voz_id = _env("ELEVENLABS_VOICE_ID")
     if not re.fullmatch(r"[A-Za-z0-9]{10,40}", voz_id):
         raise FalhaVoz("ELEVENLABS_VOICE_ID ausente ou inválido (veja --vozes)")
-    texto = texto[:4000]
+    texto = com_tons(texto)[:4000]
     _contar_uso(len(texto))
     return _pedir(f"/v1/text-to-speech/{voz_id}/stream?output_format={formato}",
                   {"text": texto, "model_id": _env("ELEVENLABS_MODELO") or "eleven_flash_v2_5",

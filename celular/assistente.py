@@ -2056,9 +2056,13 @@ def _receber_do_app(texto: str, voz_ligada: bool) -> None:
 
 def _ler_teclado_texto() -> None:
     """Modo texto com o chat do app ligado: o teclado também vai para a fila."""
-    for linha in sys.stdin:
-        ENTRADA.put(linha.rstrip("\n"))
-    ENTRADA.put(None)
+    try:
+        for linha in sys.stdin:
+            ENTRADA.put(linha.rstrip("\n"))
+    except (OSError, ValueError):
+        return
+    if sys.stdin.isatty():  # Ctrl+D no Termux: desliga. Sem teclado (rodando escondida): segue só com o app
+        ENTRADA.put(None)
 
 
 def _vigiar_sono() -> None:

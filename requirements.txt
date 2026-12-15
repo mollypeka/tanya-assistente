@@ -8,6 +8,7 @@ pyaudio
 numpy
 faster-whisper
 kokoro-onnx
+pypdf  # ler arquivos PDF
 ddgs  # pesquisa na internet (DuckDuckGo), sem chave e sem IA
 nvidia-cublas-cu12; sys_platform == "win32"
 nvidia-cudnn-cu12>=9,<10; sys_platform == "win32"

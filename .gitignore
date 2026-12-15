@@ -13,3 +13,8 @@ dora/
 
 # Modelfiles da Tanya (caminhos deste PC)
 tanya/
+
+# Coisas só deste aparelho: arquivos para ela ler, cópias das mudanças dela e o que ela já contou
+Para ler/
+.versoes/
+.tanya-estado.json

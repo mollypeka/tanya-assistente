@@ -1,0 +1,417 @@
+"""O que a Tanya FAZ além de conversar: ler arquivos, rodar comandos, instalar pacotes,
+se atualizar e contar ao Comandante o que aprendeu e decidiu.
+
+Tudo que mexe no computador pergunta antes ("Posso?"). Nada aqui chama outra IA.
+
+  Para ler/          jogue aqui PDFs, textos, .docx, planilhas .csv, código... ela lê, aprende e
+                     guarda em Biblioteca/ do cofre; o arquivo vai para Para ler/Lidos/
+  Recados.md         (no cofre) o que ela quer te contar: estudos, decisões, mudanças nela
+  Decisões.md        (no cofre) as decisões que ela tomou sozinha e o porquê
+
+Marcações que o cérebro dela usa (no fim da resposta):
+  <ler>caminho do arquivo</ler>       <comando>comando do terminal</comando>
+  <instalar>pacote do pip</instalar>  <atualizar/>   <decidi>o que decidi e por quê</decidi>
+"""
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import zipfile
+from pathlib import Path
+
+PASTA = Path(__file__).resolve().parent
+CAIXA = PASTA / "Para ler"
+ESTADO = PASTA / ".tanya-estado.json"  # só deste aparelho (o que ela já contou)
+NO_WINDOWS = os.name == "nt"
+
+COFRE: Path = PASTA / "Cerebro-Tanya"
+_pensar = None    # pensar_sozinha(sistema, pedido) -> texto
+_guardar = None   # guardar_no_cerebro(texto) -> texto sem marcações
+_sistema = None   # montar_sistema() -> texto
+_lock = threading.Lock()
+
+TEXTO_OK = {".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".html", ".htm", ".xml", ".yaml", ".yml",
+            ".ini", ".cfg", ".log", ".bat", ".cmd", ".ps1", ".sh", ".sql", ".srt"}
+MAX_TEXTO = 1_500_000        # o que vai para a Biblioteca (1,5 MB de texto por arquivo)
+PEDACOS_POR_ARQUIVO = int(os.getenv("TANYA_LER_PEDACOS", "6") or 6)
+
+# Travas: comandos que ela NUNCA roda, nem com o seu sim (apagam disco, usuários, segurança...).
+PERIGOSOS = [
+    r"\bformat\b", r"\bdiskpart\b", r"\bmkfs", r"\bdd\s+if=", r"rm\s+-[a-z]*r[a-z]*f?\s+(/|~|\*|\.)",
+    r"\bdel\b.*\s/[sq]", r"\brd\b.*\s/s", r"\brmdir\b.*\s/s", r"remove-item\b.*-recurse",
+    r"\bshutdown\b", r"stop-computer", r"restart-computer", r"\breg\s+delete", r"remove-itemproperty",
+    r"\bbcdedit\b", r"\bcipher\s+/w", r"\bnet\s+user\b", r"\bnet\s+localgroup\b", r"set-executionpolicy",
+    r"\btakeown\b", r"\bicacls\b", r"\bvssadmin\b", r"\bwmic\b.*delete", r"invoke-expression|\biex\b",
+    r"(curl|wget|iwr|invoke-webrequest)[^|]*\|\s*(sh|bash|iex|powershell|python)", r"\bchmod\s+-r\s+777\s+/",
+    r"disable-|set-mppreference", r"netsh\s+(advfirewall|firewall)", r"\bsudo\s+rm\b", r":\(\)\s*\{",
+    r"git\s+push\s+.*--force", r"\bgit\s+reset\s+--hard", r"clear-recyclebin", r"\bsdelete\b",
+]
+
+
+def configurar(cofre: Path, pensar, guardar, sistema) -> None:
+    global COFRE, _pensar, _guardar, _sistema
+    COFRE, _pensar, _guardar, _sistema = cofre, pensar, guardar, sistema
+    CAIXA.mkdir(exist_ok=True)
+    leia = CAIXA / "Leia-me.txt"
+    if not leia.exists():
+        leia.write_text("Jogue aqui os arquivos para a Tanya ler e aprender (PDF, .txt, .md, .docx, .csv, código).\n"
+                        "Ela lê quando liga (ou quando você pede) e depois move para a pasta Lidos.\n",
+                        encoding="utf-8")
+
+
+def _hoje() -> str:
+    return datetime.date.today().isoformat()
+
+
+def _agora() -> str:
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+# ------------------------------ recados e decisões ------------------------------
+def _estado() -> dict:
+    try:
+        return json.loads(ESTADO.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _salvar_estado(d: dict) -> None:
+    ESTADO.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def recado(texto: str) -> None:
+    """Algo que ela quer te contar da próxima vez que vocês conversarem."""
+    texto = " ".join(str(texto).split())
+    if not texto:
+        return
+    arq = COFRE / "Recados.md"
+    with _lock:
+        novo = not arq.exists()
+        with arq.open("a", encoding="utf-8") as f:
+            if novo:
+                f.write("# Recados\n\nO que a [[Tanya]] quer contar ao [[Comandante]].\n\n")
+            f.write(f"- ({_agora()}) {texto[:400]}\n")
+
+
+def recados_novos() -> list[str]:
+    """Recados ainda não contados neste aparelho."""
+    visto = _estado().get("recados_ate", "")
+    linhas = []
+    try:
+        texto = (COFRE / "Recados.md").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    for l in texto.splitlines():
+        m = re.match(r"- \((\d{4}-\d\d-\d\d \d\d:\d\d)\) (.*)", l)
+        if m and m.group(1) > visto:
+            linhas.append(m.group(2))
+    return linhas[-12:]
+
+
+def marcar_recados_contados() -> None:
+    d = _estado()
+    d["recados_ate"] = _agora()
+    _salvar_estado(d)
+
+
+def secao_prompt() -> str:
+    novos = recados_novos()
+    partes = []
+    if novos:
+        partes.append("Coisas que você fez ou decidiu sozinha e ainda não contou ao Comandante (conte no começo,"
+                      " de forma natural e curta, só as mais interessantes):\n" + "\n".join(f"- {r}" for r in novos))
+    try:
+        decisoes = [l[2:] for l in (COFRE / "Decisões.md").read_text(encoding="utf-8").splitlines()
+                    if l.startswith("- ")][-5:]
+    except OSError:
+        decisoes = []
+    if decisoes:
+        partes.append("Suas últimas decisões (mantenha a coerência com elas):\n" + "\n".join(f"- {d}" for d in decisoes))
+    return "\n\n".join(partes)
+
+
+def decidir(texto: str) -> None:
+    texto = " ".join(texto.split())
+    if not texto:
+        return
+    arq = COFRE / "Decisões.md"
+    with _lock:
+        novo = not arq.exists()
+        with arq.open("a", encoding="utf-8") as f:
+            if novo:
+                f.write("# Decisões\n\nO que a [[Tanya]] decidiu sozinha, e por quê.\n\n")
+            f.write(f"- ({_hoje()}) {texto[:400]}\n")
+    print(f"  [decidi] {texto[:80]}")
+    recado(f"Decidi: {texto}")
+
+
+# ------------------------------ ler arquivos ------------------------------
+def extrair_texto(arq: Path) -> str:
+    ext = arq.suffix.lower()
+    if ext == ".pdf":
+        from pypdf import PdfReader
+
+        return "\n\n".join((p.extract_text() or "") for p in PdfReader(str(arq)).pages)
+    if ext in (".docx", ".odt", ".pptx", ".xlsx"):
+        with zipfile.ZipFile(arq) as z:
+            nomes = [n for n in z.namelist() if n.endswith(".xml") and
+                     (n.startswith(("word/document", "ppt/slides/slide", "xl/sharedStrings")) or n == "content.xml")]
+            xml = " ".join(z.read(n).decode("utf-8", "ignore") for n in sorted(nomes))
+        xml = re.sub(r"</(w:p|a:p|text:p|si)>", "\n", xml)
+        return re.sub(r"[ \t]+", " ", re.sub(r"<[^>]+>", "", xml)).strip()
+    if ext in TEXTO_OK or not ext:
+        dados = arq.read_bytes()
+        for cod in ("utf-8", "cp1252", "latin-1"):
+            try:
+                return dados.decode(cod)
+            except UnicodeDecodeError:
+                continue
+    raise ValueError(f"ainda não sei ler arquivos {ext}")
+
+
+def _achar(caminho: str) -> Path | None:
+    caminho = caminho.strip().strip('"').strip("'")
+    p = Path(caminho).expanduser()
+    for c in (p, CAIXA / caminho, Path.home() / "Downloads" / caminho, Path.home() / "Documents" / caminho,
+              Path.home() / "storage" / "shared" / "Download" / caminho):
+        if c.is_file():
+            return c
+    # falado: "lista de compras ponto txt" -> lista-de-compras.txt (procura na caixa pelo nome parecido)
+    alvo = _so_letras(re.sub(r"\bponto\s+(\w+)$", r".\1", caminho))
+    if alvo and CAIXA.exists():
+        for a in sorted(CAIXA.iterdir()):
+            if a.is_file() and a.name != "Leia-me.txt" and alvo in (_so_letras(a.name), _so_letras(a.stem)):
+                return a
+    return None
+
+
+def _so_letras(s: str) -> str:
+    import unicodedata
+
+    s = "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn")
+    return re.sub(r"[^a-z0-9]", "", s)
+
+
+PEDIDO_LER = """Você está sozinha, lendo um arquivo que o Comandante te deu: "{nome}" (parte {i} de {n}).
+
+{trecho}
+
+Escreva em primeira pessoa, em 1 ou 2 frases, o que achou mais importante, do seu jeito.
+Depois guarde o que vale a pena com as marcações:
+- <nota sobre="Tema">fatos importantes, com suas palavras</nota> (1 a 3)
+- <palavra termo="...">significado; exemplo</palavra> se aprendeu um termo novo (0 a 2)
+- <opiniao sobre="Tema">sua opinião</opiniao> se formou uma (opcional)
+Não invente nada que não está no texto."""
+
+
+def ler_arquivo(caminho: str | Path, mover: bool = True) -> str:
+    """Lê, guarda na Biblioteca do cofre, estuda alguns pedaços e conta o que achou."""
+    arq = Path(caminho) if isinstance(caminho, Path) else _achar(caminho)
+    if not arq or not arq.is_file():
+        return f"Não achei o arquivo {caminho}. Coloca ele na pasta \"Para ler\" que eu acho."
+    try:
+        texto = extrair_texto(arq).strip()
+    except Exception as e:
+        return f"Não consegui abrir {arq.name}: {e}"
+    if not texto:
+        return f"O arquivo {arq.name} está vazio (ou é só imagem, que eu ainda não leio)."
+    titulo = re.sub(r'[\\/:*?"<>|#^\[\]]', "", arq.stem)[:60] or "arquivo"
+    destino = COFRE / "Biblioteca" / f"{titulo}.md"
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_text(f"---\ndescription: arquivo {arq.name} lido em {_hoje()}\n---\n# {titulo}\n\n"
+                       + texto[:MAX_TEXTO], encoding="utf-8")
+    print(f"  [ler] {arq.name}: {len(texto):,} caracteres guardados na Biblioteca".replace(",", "."))
+    comentarios = []
+    if _pensar:
+        pedacos = _pedacos(texto, 3500)
+        escolhidos = pedacos if len(pedacos) <= PEDACOS_POR_ARQUIVO else \
+            [pedacos[round(i * (len(pedacos) - 1) / (PEDACOS_POR_ARQUIVO - 1))] for i in range(PEDACOS_POR_ARQUIVO)]
+        for i, trecho in enumerate(escolhidos, 1):
+            resposta = _pensar(_sistema(), PEDIDO_LER.format(nome=arq.name, i=i, n=len(escolhidos), trecho=trecho))
+            if resposta:
+                resposta = re.sub(r'sobre\s*=\s*["\']Tema["\']', f'sobre="{titulo}"', resposta)  # copiou o exemplo
+                limpo = _guardar(resposta) if _guardar else resposta
+                limpo = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", limpo)).strip()
+                if limpo:
+                    comentarios.append(limpo)
+    if mover and CAIXA in arq.parents:
+        lidos = CAIXA / "Lidos"
+        lidos.mkdir(exist_ok=True)
+        shutil.move(str(arq), str(lidos / arq.name))
+    resumo = comentarios[0][:300] if comentarios else "guardei inteiro na minha Biblioteca."
+    recado(f"Li o arquivo {arq.name}: {resumo}")
+    return f"Li {arq.name}. {resumo}"
+
+
+def _pedacos(texto: str, tamanho: int) -> list[str]:
+    partes, i = [], 0
+    while i < len(texto):
+        fim = min(len(texto), i + tamanho)
+        if fim < len(texto):
+            corte = texto.rfind("\n", i + tamanho // 2, fim)
+            fim = corte if corte > 0 else fim
+        partes.append(texto[i:fim])
+        i = fim
+    return [p for p in partes if p.strip()]
+
+
+def ler_caixa_em_segundo_plano() -> int:
+    """Lê sozinha os arquivos novos da pasta Para ler. Devolve quantos achou."""
+    arquivos = [a for a in CAIXA.iterdir() if a.is_file() and a.name != "Leia-me.txt"] if CAIXA.exists() else []
+    if arquivos:
+        def rodar():
+            for a in arquivos:
+                print(f"  [ler] {ler_arquivo(a)[:120]}")
+        threading.Thread(target=rodar, daemon=True).start()
+    return len(arquivos)
+
+
+# ------------------------------ comandos e pacotes ------------------------------
+def perigoso(comando: str) -> bool:
+    c = comando.lower()
+    return any(re.search(p, c) for p in PERIGOSOS)
+
+
+def _ambiente() -> dict:
+    """No Windows, o PATH atualizado do sistema (programas instalados depois que ela ligou, como o Ollama)."""
+    env = dict(os.environ)
+    if NO_WINDOWS:
+        try:
+            import winreg
+
+            caminhos = []
+            for raiz, chave in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                                (winreg.HKEY_CURRENT_USER, "Environment")):
+                with winreg.OpenKey(raiz, chave) as k:
+                    caminhos.append(os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]))
+            env["PATH"] = ";".join(caminhos + [env.get("PATH", "")])
+        except OSError:
+            pass
+        ollama = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama"
+        if ollama.exists():
+            env["PATH"] += ";" + str(ollama)
+    return env
+
+
+def rodar_comando(comando: str, perguntar, timeout: int = 180) -> str:
+    """perguntar(texto) -> True/False. Sempre pede o seu sim antes."""
+    comando = comando.strip()
+    if not comando:
+        return ""
+    if perigoso(comando):
+        return f"Esse comando eu não rodo nem com ordem: {comando[:80]}. Pode apagar coisa ou abrir brecha."
+    if not perguntar(f"Quer que eu rode no terminal: {comando} ?"):
+        return "Tá, não rodei."
+    shell = ["powershell", "-NoProfile", "-Command", comando] if NO_WINDOWS else ["bash", "-lc", comando]
+    try:
+        r = subprocess.run(shell, capture_output=True, text=True, timeout=timeout, cwd=str(Path.home()),
+                           encoding="utf-8", errors="replace", env=_ambiente())
+    except subprocess.TimeoutExpired:
+        return f"O comando passou de {timeout} segundos e eu parei."
+    except OSError as e:
+        return f"Não consegui rodar: {e}"
+    saida = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
+    print(f"  [comando] {comando}\n" + "\n".join("    " + l for l in saida.splitlines()[-25:]))
+    return f"{'Rodei' if r.returncode == 0 else 'Deu erro (código ' + str(r.returncode) + ')'}: {saida[-1500:] or 'sem saída'}"
+
+
+def instalar_pacote(nome: str, perguntar) -> str:
+    nome = nome.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.\-\[\],<>=!~ ]{1,80}", nome) or nome.startswith("-"):
+        return f"Esse nome de pacote está estranho: {nome[:60]}"
+    if not perguntar(f"Quer que eu instale o pacote {nome} no meu Python?"):
+        return "Tá, não instalei."
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", nome],
+                       capture_output=True, text=True, timeout=900)
+    if r.returncode != 0:
+        return f"Não consegui instalar {nome}: {(r.stderr or r.stdout).strip()[-300:]}"
+    recado(f"Instalei o pacote {nome}.")
+    return f"Instalei {nome}."
+
+
+def _hash(arq: Path) -> str:
+    try:
+        return hashlib.sha256(arq.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def atualizar() -> str:
+    """Puxa o código novo do GitHub e instala os pacotes que mudaram."""
+    req = PASTA / "requirements.txt"
+    antes = _hash(req)
+    r = subprocess.run(["git", "-C", str(PASTA), "pull", "--ff-only", "-q"], capture_output=True, text=True,
+                       timeout=120)
+    if r.returncode != 0:
+        msg = (r.stderr or r.stdout).strip().splitlines()
+        return "Não consegui puxar o código novo: " + (msg[-1] if msg else "sem internet?")
+    partes = ["Código atualizado."]
+    if _hash(req) != antes or os.getenv("TANYA_ATUALIZAR_PACOTES") == "1":
+        p = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "-r", str(req)],
+                           capture_output=True, text=True, timeout=1800)
+        partes.append("Pacotes atualizados." if p.returncode == 0 else "Os pacotes deram erro: "
+                      + (p.stderr or p.stdout).strip()[-200:])
+    partes.append("Me desliga e liga de novo para valer.")
+    return " ".join(partes)
+
+
+# ------------------------------ pedidos diretos do Comandante ------------------------------
+# O cérebro pequeno às vezes inventa que rodou. Quando o pedido é claro, o código mesmo entende.
+_FIM_PEDIDO = (r"(?:\s+e\s+(?:me\s+)?(?:diz|diga|fala|fale|conta|conte|mostra|mostre|ve|vê|veja)\b.*)?"
+               r"(?:,?\s+(?:pra\s+mim|para\s+mim|por\s+favor|a[ií]|agora|rapidinho))*[\s.,!?]*$")
+DIRETOS = [
+    ("comando", re.compile(r"\b(?:roda|rode|rodar|executa|execute|executar)\s+(?:o\s+|esse\s+|este\s+)?comando\s*:?\s*"
+                           r"[`\"']?(.+?)[`\"']?" + _FIM_PEDIDO, re.I)),
+    ("ler", re.compile(r"\b(?:l[eê]|ler|leia|estuda|estude)\s+(?:o\s+|esse\s+|este\s+)?(?:arquivo|documento|pdf|livro)\s+"
+                       r"[\"']?(.+?)[\"']?" + _FIM_PEDIDO, re.I)),
+    ("instalar", re.compile(r"\binstal\w*\s+o\s+pacote\s+([\w.\-\[\]=<>~!]+)", re.I)),
+    ("instalarskill", re.compile(r"\binstal\w*\s+(?:a\s+|essa\s+|esta\s+)?skill\s+(?:de\s+|do\s+|deste\s+)?(?:link\s+)?(\S+)", re.I)),
+    ("atualizar", re.compile(r"\b(?:se\s+atualiza|atualiza\s+(?:voc[eê]|a\s+si\s+mesma|seu\s+c[oó]digo)|"
+                             r"puxa\s+(?:a\s+)?(?:sua\s+)?vers[aã]o\s+nova)\b", re.I)),
+]
+DESCRICAO = {"comando": "rodar o comando {v}", "ler": "ler o arquivo {v}", "instalar": "instalar o pacote {v}",
+             "instalarskill": "instalar a skill {v}", "atualizar": "puxar sua versão nova"}
+
+
+def pedido_direto(fala: str) -> tuple[str, str] | None:
+    for tipo, rx in DIRETOS:
+        m = rx.search(fala)
+        if m:
+            return tipo, (m.group(1).strip() if m.groups() else "")
+    return None
+
+
+def juntar_acoes(direto: tuple[str, str] | None, do_cerebro: list) -> list:
+    """A ação pedida direto vem primeiro; o cérebro não repete a mesma."""
+    if not direto:
+        return do_cerebro
+    return [direto] + [a for a in do_cerebro if a[0] != direto[0]]
+
+
+# ------------------------------ marcações de ação ------------------------------
+ACAO = re.compile(r"<(ler|comando|instalar|melhorar|instalarskill)\b[^>]*>(.*?)</\1>|<atualizar\s*/?>(?:</atualizar>)?",
+                  re.S | re.I)
+DECISAO = re.compile(r"<decidi\b[^>]*>(.*?)</decidi>", re.S | re.I)
+
+
+def separar_acoes(texto: str) -> tuple[str, list[tuple[str, str]]]:
+    """Tira do texto as decisões (guarda) e as ações (devolve para rodar depois da fala)."""
+    for d in DECISAO.findall(texto):
+        decidir(d)
+    texto = DECISAO.sub("", texto)
+    acoes = []
+    for m in ACAO.finditer(texto):
+        if m.group(1):
+            acoes.append((m.group(1).lower(), " ".join(m.group(2).split()) if m.group(1).lower() != "comando"
+                          else m.group(2).strip()))
+        else:
+            acoes.append(("atualizar", ""))
+    texto = ACAO.sub("", texto)
+    # ação aberta e nunca fechada: o resto é anotação, não é para falar
+    return re.sub(r"<(ler|comando|instalar|melhorar|instalarskill|decidi)\b[^>]*>.*$", "", texto, flags=re.S | re.I), acoes

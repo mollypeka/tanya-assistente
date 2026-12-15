@@ -29,7 +29,12 @@ import tempfile
 import time
 from pathlib import Path
 
+import aprender as aprendizado  # (o nome aprender já é uma função daqui)
+import autoaperfeicoar
+import capacidades
 import mente
+import professoras
+import skills as gerenciar_skills
 import voz
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
@@ -315,7 +320,8 @@ def anotar_diario(fala: str, resposta: str) -> None:
     )
 
 
-TAG = re.compile(r'<(lembrar|nota|opiniao|eu|humor|skill)\b([^>]*)>(.*?)</\1>', re.S | re.I)
+TIPOS_TAG = "lembrar|nota|opiniao|eu|humor|skill|palavra|gosto|interesse|estudar|personalidade"
+TAG = re.compile(rf'<({TIPOS_TAG})\b([^>]*)>(.*?)</\1>', re.S | re.I)
 
 
 def ja_escrito(arq: Path, conteudo: str) -> bool:
@@ -366,10 +372,12 @@ def guardar_no_cerebro(texto: str) -> str:
                 encoding="utf-8",
             )
             print(f"  [cérebro] humor: {conteudo}")
+        else:  # palavra, gosto, interesse, estudar, personalidade
+            aprendizado.processar_tags(tipo, attrs, conteudo)
     texto = TAG.sub("", texto)
     # marcação aberta e nunca fechada: o que vem depois é anotação, não é para falar
-    texto = re.sub(r"<(lembrar|nota|opiniao|eu|humor|skill)\b[^>]*>.*$", "", texto, flags=re.S | re.I)
-    return re.sub(r"</?(lembrar|nota|opiniao|eu|humor|skill)\b[^>]*>", "", texto, flags=re.I)
+    texto = re.sub(rf"<({TIPOS_TAG})\b[^>]*>.*$", "", texto, flags=re.S | re.I)
+    return re.sub(rf"</?({TIPOS_TAG})\b[^>]*>", "", texto, flags=re.I)
 
 
 def sem_acento(s: str) -> str:
@@ -391,7 +399,7 @@ def buscar_notas(texto: str, limite: int = 3, max_chars: int = 2400) -> str:
     fixas = {"Tanya.md", "Comandante.md", "Estado.md", "Leia-me.md"}
     achadas = []
     for arq in COFRE.rglob("*.md"):
-        if arq.name in fixas or "Lixeira" in arq.parts:
+        if arq.name in fixas or "Lixeira" in arq.parts or "Biblioteca" in arq.parts or "Skills" in arq.parts:
             continue
         conteudo = ler(arq)
         titulo, corpo = sem_acento(arq.stem), sem_acento(conteudo)
@@ -448,9 +456,9 @@ def descricao_skill(texto: str) -> str:
     return ""
 
 
-def carregar_skills() -> dict:
+def carregar_skills(nome_pasta: str = "Skills") -> dict:
     """Devolve {nome: {"descricao": str, "pedacos": [(arquivo, texto, texto_sem_acento)]}}."""
-    pasta = COFRE / "Skills"
+    pasta = COFRE / nome_pasta
     skills: dict = {}
     if not pasta.exists():
         return skills
@@ -481,13 +489,17 @@ def catalogo_skills() -> str:
 
 
 def buscar_skills(texto: str, max_chars: int = 6000) -> str:
-    """Escolhe a skill que combina com o pedido e traz só os pedaços úteis dela."""
+    return buscar_pedacos(texto, max_chars, "Skills", "skill")
+
+
+def buscar_pedacos(texto: str, max_chars: int, nome_pasta: str, rotulo: str) -> str:
+    """Escolhe a skill (ou o arquivo da Biblioteca) que combina com o pedido e traz só os pedaços úteis."""
     t = sem_acento(texto)
     palavras = {w for w in re.findall(r"\w{4,}", t)} - PALAVRAS_VAZIAS
     if not palavras:
         return ""
     escolhidas = []
-    for nome, s in carregar_skills().items():
+    for nome, s in carregar_skills(nome_pasta).items():
         n, d = sem_acento(nome), sem_acento(s["descricao"])
         pontos = (10 if n in t else 0) + 4 * sum(w in n for w in palavras) + 2 * sum(w in d for w in palavras)
         trechos = sorted(
@@ -505,10 +517,15 @@ def buscar_skills(texto: str, max_chars: int = 6000) -> str:
             arq, pedaco, _ = s["pedacos"][i]
             if total + len(pedaco) > max_chars:
                 break
-            partes.append(f"[skill {nome} / {arq}]\n{pedaco}")
+            partes.append(f"[{rotulo} {nome} / {arq}]\n{pedaco}")
             total += len(pedaco)
-        print(f"  [skill] usando: {nome}")
+        print(f"  [{rotulo}] usando: {nome}")
     return "\n\n".join(partes)
+
+
+def buscar_biblioteca(texto: str) -> str:
+    """Trechos dos arquivos que ela leu (Biblioteca/ do cofre) que têm a ver com o pedido."""
+    return buscar_pedacos(texto, 4000, "Biblioteca", "biblioteca")
 
 
 def ultima_reflexao() -> str:
@@ -682,6 +699,17 @@ Use com critério, só o que vale guardar. Não repita o que já está nas notas
 Você pode ter opiniões, gostos e humor próprios e mudar de ideia com o tempo,
 mas nunca mude os seus limites de conduta."""
 
+INSTRUCOES_ACOES = """Você também AGE no computador. Escreva a marcação no fim da resposta e diga em voz o que vai fazer:
+<ler>caminho ou nome do arquivo</ler>  ler um arquivo e aprender com ele (a pasta "Para ler" é a sua caixa de entrada)
+<comando>comando do terminal</comando>  rodar um comando ({terminal}); o Comandante confirma antes
+<instalar>pacote</instalar>  instalar um pacote do Python (pip) que você precise
+<atualizar/>  puxar a sua versão nova do GitHub e atualizar seus pacotes
+<instalarskill>link ou arquivo</instalarskill>  instalar uma skill (.md, .zip ou pasta do GitHub)
+<melhorar>o que mudar em você</melhorar>  mudar o seu próprio código (o Comandante vê a mudança e confirma)
+<decidi>o que você decidiu sozinha e por quê</decidi>  quando tomar uma decisão sua (o que estudar, como agir, mudar um jeito seu)
+Só use quando ele pedir ou quando fizer sentido de verdade. Decisões você toma e conta para ele.
+Nunca invente o resultado de um comando ou o conteúdo de um arquivo: você só sabe depois de rodar ou ler."""
+
 
 def montar_sistema() -> str:
     fatos = fatos_comandante()
@@ -725,17 +753,43 @@ Sua última reflexão:
 Suas skills (habilidades na pasta Skills do cofre):
 {catalogo_skills()}
 
-{INSTRUCOES_CEREBRO}"""
+{extras_do_prompt()}
+
+{INSTRUCOES_CEREBRO}
+
+{aprendizado.INSTRUCOES}
+
+{INSTRUCOES_ACOES.format(terminal="PowerShell" if os.name == "nt" else "bash")}"""
+
+
+def extras_do_prompt() -> str:
+    """O que ela aprendeu sozinha, as lições das professoras e o que ela quer contar."""
+    partes = []
+    try:
+        partes.append(aprendizado.secao_prompt())
+    except Exception:
+        pass
+    licoes = professoras.licoes(COFRE)
+    if licoes:
+        partes.append("Lições das suas correções (respostas suas que saíram ruins e como deviam ter sido;"
+                      " aprenda com elas):\n" + licoes)
+    partes.append(capacidades.secao_prompt())
+    return "\n\n".join(p for p in partes if p)
 
 
 trocas = 0  # quantas falas houve desde a última reflexão
 
 
+recados_no_prompt = False  # ela tem novidades para contar nesta conversa
+acoes_pendentes: list = []  # ações que ela pediu (rodam depois que ela fala)
+
+
 def nova_conversa() -> None:
-    global historico, sistema_atual
+    global historico, sistema_atual, recados_no_prompt
     historico = []
     historico_compat.clear()
     sistema_atual = montar_sistema()  # o cérebro entra no começo de cada conversa
+    recados_no_prompt = bool(capacidades.recados_novos())
 
 
 def pensar_compat(pedido: str) -> str:
@@ -812,7 +866,7 @@ def cerebros() -> list:
 
 
 def pensar(fala: str) -> str:
-    global trocas
+    global trocas, recados_no_prompt
     if url_cerebro():
         return pensar_cerebro(fala)
     if max(len(historico), len(historico_compat)) > MAX_MENSAGENS:
@@ -824,10 +878,18 @@ def pensar(fala: str) -> str:
     skill = buscar_skills(fala)
     if skill:
         contexto += f"(Trechos de skill para este pedido:\n{skill})\n\n"
+    livro = buscar_biblioteca(fala)
+    if livro:
+        contexto += f"(Trechos de arquivos que você leu:\n{livro})\n\n"
     notas = buscar_notas(fala)
     if notas:
         contexto += f"(Notas do seu cérebro que podem ajudar:\n{notas})\n\n"
     pedido = f"{contexto}O Comandante disse: {fala}" if contexto else fala
+    direto = capacidades.pedido_direto(fala)
+    if direto:
+        o_que = capacidades.DESCRICAO[direto[0]].format(v=direto[1])
+        pedido += (f"\n\n(Você vai {o_que} logo depois desta resposta. Diga só, em uma frase curta e do seu jeito,"
+                   " que vai fazer. Não invente o resultado: você ainda não sabe.)")
     lista = cerebros()
     for i, (nome, funcao) in enumerate(lista):
         try:
@@ -840,7 +902,12 @@ def pensar(fala: str) -> str:
             if i + 1 == len(lista):
                 return str(e)  # nenhum cérebro respondeu: não vai para o diário
             print(f"  [cérebro] {nome} falhou, tentando {lista[i + 1][0]}...")
-    texto = limpar_para_fala(guardar_no_cerebro(texto))
+    texto, acoes = capacidades.separar_acoes(guardar_no_cerebro(texto))
+    acoes_pendentes.extend(capacidades.juntar_acoes(direto, acoes))
+    texto = limpar_para_fala(texto) or ("Deixa comigo." if direto else "")
+    if recados_no_prompt:  # as novidades já foram contadas
+        capacidades.marcar_recados_contados()
+        recados_no_prompt = False
     historico_compat.extend([{"role": "user", "content": fala}, {"role": "assistant", "content": texto}])
     anotar_diario(fala, voz.sem_tons(texto))
     anotar_aula(fala, texto, quem)
@@ -872,7 +939,8 @@ def refletir() -> None:
     trocas = 0
     if not texto:
         return
-    corpo = guardar_no_cerebro(texto).strip()
+    corpo, _ = capacidades.separar_acoes(guardar_no_cerebro(texto))  # pensando sozinha ela só decide, não age
+    corpo = corpo.strip()
     links = " ".join(f"[[{t}]]" for t in ligados)
     ligados.clear()
     acrescentar(
@@ -1053,12 +1121,18 @@ def verificar_chave() -> None:
               " Se foi recusada, ela pode ter sido apagada no Console: crie uma nova.")
 
 
+def _sem_marcacoes(texto: str) -> str:
+    """Marcação que sobrou (<le>...</le>, <comando>...) é anotação dela, não é para falar."""
+    texto = re.sub(r"<([a-zA-Z_]\w*)\b[^<>]*>.*?</\1\s*>", " ", texto, flags=re.S)
+    return re.sub(r"</?[a-zA-Z_]\w*\b[^<>]*/?>", " ", texto)
+
+
 def limpar_para_fala(texto: str) -> str:
     texto = re.sub(r"https?://\S+", "", texto)
     texto = re.sub(r"<br\s*/?>", " ", texto, flags=re.I)  # quebra de linha em HTML
     # tira markdown, mas guarda as marcas de tom como <whisper>...</whisper>
     partes = re.split(f"({voz._ESCOPO.pattern})", texto, flags=re.I)
-    texto = "".join(p if i % 2 else re.sub(r"[*#_`<>|]", "", p) for i, p in enumerate(partes))
+    texto = "".join(p if i % 2 else re.sub(r"[*#_`<>|]", "", _sem_marcacoes(p)) for i, p in enumerate(partes))
     return re.sub(r"\s+", " ", texto).strip()
 
 
@@ -1479,7 +1553,126 @@ def testar_voz() -> None:
     print("  sed -i '/ASSISTENTE_ESTILO_VOZ/d' ~/.bashrc && echo 'export ASSISTENTE_ESTILO_VOZ=\"3\"' >> ~/.bashrc && source ~/.bashrc")
 
 
+# ------------------------------ AÇÕES E CAPACIDADES ------------------------------
+MODO_TEXTO = True  # muda em conversar(); diz como perguntar "posso?"
+SIM = re.compile(r"\b(sim|pode|claro|manda|vai|isso|ok|beleza|bora|fechou|confirmo|s)\b", re.I)
+
+
+def perguntar(texto: str) -> bool:
+    """Pede o sim do Comandante (digitado ou falado). Qualquer outra coisa é não."""
+    if MODO_TEXTO:
+        try:
+            resposta = input(f"Tanya: {texto} (s/n) ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return False
+    else:
+        falar(texto)
+        resposta = ouvir()
+        print(f"Você: {resposta}")
+    return bool(SIM.search(resposta)) and not re.search(r"\bn(ão|ao)\b", resposta, re.I)
+
+
+def resumir_para_fala(acao: str, resultado: str) -> str:
+    """A saída crua de um comando vira uma frase dela."""
+    if len(resultado) < 160:
+        return resultado
+    texto = pensar_sozinha(sistema_atual or montar_sistema(),
+                           f"Você acabou de {acao}. Resultado:\n{resultado[-2500:]}\n\n"
+                           "Conte ao Comandante em 1 ou 2 frases, do seu jeito, o que deu. Sem markdown.")
+    texto, _ = capacidades.separar_acoes(guardar_no_cerebro(texto or ""))  # resumindo ela não age de novo
+    return limpar_para_fala(texto) or resultado[:300]
+
+
+def melhorar_a_si_mesma(pedido: str) -> str:
+    return autoaperfeicoar.melhorar(
+        pedido,
+        pensar=lambda sistema, p, _max=None: pensar_sozinha(sistema, p),
+        perguntar=lambda texto, _tipo=None: "sim" if perguntar(texto) else "nao",
+    )
+
+
+def executar_acao(tipo: str, valor: str) -> str:
+    if tipo == "ler":
+        return capacidades.ler_arquivo(valor)
+    if tipo == "comando":
+        return resumir_para_fala(f"rodar o comando {valor}", capacidades.rodar_comando(valor, perguntar))
+    if tipo == "instalar":
+        return capacidades.instalar_pacote(valor, perguntar)
+    if tipo == "atualizar":
+        return capacidades.atualizar() if perguntar("Posso puxar a minha versão nova e atualizar meus pacotes?") \
+            else "Tá, fico como estou."
+    if tipo == "instalarskill":
+        return gerenciar_skills.instalar(valor, COFRE / "Skills")
+    if tipo == "melhorar":
+        return melhorar_a_si_mesma(valor)
+    return ""
+
+
+def executar_acoes_pendentes() -> None:
+    while acoes_pendentes:
+        tipo, valor = acoes_pendentes.pop(0)
+        try:
+            resultado = executar_acao(tipo, valor)
+        except Exception as e:
+            resultado = f"Deu ruim tentando isso: {e}"
+        if resultado:
+            falar(resultado)
+
+
+def ligar_capacidades() -> None:
+    """Liga o aprendizado sozinha, a leitura de arquivos e as professoras."""
+    aprendizado.configurar(COFRE, pensar_sozinha, guardar_no_cerebro, montar_sistema)
+    aprendizado._pesquisar = pesquisar_web if internet_ligada() else None
+    aprendizado._ao_mudar = lambda t: capacidades.recado(f"Mudei um jeito meu: {t}")
+    capacidades.configurar(COFRE, pensar_sozinha, guardar_no_cerebro, montar_sistema)
+
+
+def comandos_de_linha() -> bool:
+    """tanya --skill X, --skills, --remover-skill X, --ler X, --atualizar, --melhorar X, --desfazer, --corrigir."""
+    args = sys.argv[1:]
+
+    def valor(flag):
+        i = args.index(flag)
+        return " ".join(args[i + 1:]).strip()
+
+    if "--desfazer" in args:
+        print(autoaperfeicoar.desfazer())
+        return True
+    if "--atualizar" in args:
+        print(capacidades.atualizar())
+        return True
+    flags = ("--skill", "--skills", "--remover-skill", "--ler", "--melhorar", "--corrigir", "--estudar")
+    if not any(f in args for f in flags):
+        return False
+    preparar_cofre()
+    ligar_capacidades()
+    pasta = COFRE / "Skills"
+    if "--skills" in args:
+        print(gerenciar_skills.listar(pasta))
+    elif "--skill" in args:
+        print(gerenciar_skills.instalar(valor("--skill"), pasta))
+    elif "--remover-skill" in args:
+        print(gerenciar_skills.remover(valor("--remover-skill"), pasta, COFRE / "Lixeira"))
+    elif "--ler" in args:
+        print(capacidades.ler_arquivo(valor("--ler")))
+    elif "--estudar" in args:
+        print(aprendizado.estudar(valor("--estudar") or None) or "Não consegui estudar agora.")
+    elif "--melhorar" in args:
+        print(melhorar_a_si_mesma(valor("--melhorar")))
+    elif "--corrigir" in args:
+        if not professoras.disponiveis():
+            print("Nenhuma professora: falta a chave de alguma IA aberta (veja professoras.py).")
+        else:
+            personalidade = ler(ARQ_PERSONALIDADE)
+            print(f"Corrigidas agora: {professoras.corrigir_lote(COFRE, personalidade, 9999)}")
+    if mente.ativa(COFRE):
+        mente.guardar(COFRE, "comando " + next(f for f in flags if f in args), APARELHO)
+    return True
+
+
 def main() -> None:
+    if comandos_de_linha():
+        return
     if "--testar-voz" in sys.argv:
         testar_voz()
         return
@@ -1521,6 +1714,16 @@ def main() -> None:
         print(f"  [mente coletiva] {mente.puxar(COFRE)}")
     if NO_CELULAR and "storage" not in COFRE.parts:
         print("  [dica] Para abrir o cérebro dela no app Obsidian, rode uma vez:  termux-setup-storage")
+    ligar_capacidades()
+    for r in capacidades.recados_novos():
+        print(f"  [recado] {r}")
+    if capacidades.ler_caixa_em_segundo_plano():
+        print("  [ler] tem arquivo novo na pasta \"Para ler\": vou lendo enquanto a gente conversa")
+    if internet_ligada():
+        aprendizado.rotina(ao_terminar=lambda c: capacidades.recado(f"Estudei sozinha: {c[:250]}"))
+    if professoras.em_segundo_plano(COFRE, ler(ARQ_PERSONALIDADE),
+                                    avisar=lambda n: capacidades.recado(f"As professoras corrigiram {n} resposta(s) minha(s).")):
+        print(f"  [professoras] {', '.join(p[0] for p in professoras.disponiveis())} corrigem as aulas em segundo plano")
     nova_conversa()
     try:
         conversar(modo_texto, apertar_enter)
@@ -1532,6 +1735,8 @@ def main() -> None:
 
 
 def conversar(modo_texto: bool, apertar_enter: bool) -> None:
+    global MODO_TEXTO
+    MODO_TEXTO = modo_texto
     if modo_texto:
         falar("Oi, amigo. Vai digitando, que eu finjo que não estou ocupada.")
     elif apertar_enter:
@@ -1583,6 +1788,7 @@ def conversar(modo_texto: bool, apertar_enter: bool) -> None:
             continue
 
         falar(pensar(fala))
+        executar_acoes_pendentes()  # ler, rodar comando, instalar... sempre depois de falar
         ativa_ate = time.time() + SEGUNDOS_CONVERSA
 
 

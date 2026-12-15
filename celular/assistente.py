@@ -49,7 +49,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
-VERSAO = "2026.12.15-chat"
+VERSAO = "2026.12.15-ouvido"
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
 CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,tânya,tanja,tanha,degurechaff").split(",")]
 
@@ -1633,6 +1633,23 @@ def _do_app() -> str:
         return ""
 
 
+_CONECTIVOS = re.compile(r"(\b(e|mas|que|pra|para|de|do|da|o|a|os|as|um|uma|no|na|com|porque|entao|tipo|"
+                        r"se|quando|onde|como|tambem|ai|depois|mais|meu|minha|seu|sua)|,|\.\.\.)\s*$")
+
+
+def _frase_incompleta(texto: str) -> bool:
+    return bool(_CONECTIVOS.search(acoes.sem_acento(texto.strip().lower()).rstrip(" -")))
+
+
+def _contexto_ouvido() -> str:
+    """As últimas falas, para o ouvido entender nomes e o assunto (como uma pessoa entende)."""
+    linhas = []
+    for m in historico_compat[-4:]:
+        quem = "Comandante" if m["role"] == "user" else "Tanya"
+        linhas.append(f"{quem}: {str(m['content'])[:200]}")
+    return "\n".join(linhas)
+
+
 def ouvir() -> str:
     global _veio_digitado
     _veio_digitado = False
@@ -1659,10 +1676,22 @@ def ouvir() -> str:
             if AVATAR:
                 AVATAR.estado("pensando")
             t = time.time()
+            microfone.CONTEXTO = _contexto_ouvido()
             texto = microfone.transcrever(pcm, GEMINI_MODELOS, groq_primeiro=dormindo())
             print(f"  [entendi em {time.time() - t:.1f} s]")
             if texto is None:  # o Gemini falhou (o erro aparece na tela)
                 return ""
+            if texto and _frase_incompleta(texto) and not dormindo():
+                # parou no meio ("abre o zap e..."): espera um pouco você continuar e junta
+                mais = MIC.ouvir_frase(esperar_inicio=2.5)
+                if isinstance(mais, bytes) and mais:
+                    microfone.CONTEXTO = _contexto_ouvido() + "\nComandante (começo da frase): " + texto
+                    resto = microfone.transcrever(mais, GEMINI_MODELOS) or ""
+                    if resto:
+                        print(f"  [continuou: {resto}]")
+                        texto = f"{texto.rstrip(' .')} {resto}"
+                elif isinstance(mais, str) and mais:
+                    MIC.digitado.put(mais)  # escreveu no meio: fica para a próxima
             if texto:
                 return texto
             # só barulho: continua ouvindo

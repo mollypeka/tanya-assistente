@@ -11,7 +11,8 @@ Ajustes (no ~/.bashrc, opcionais):
   ASSISTENTE_MIC=0                desliga e volta ao jeito antigo (Enter + reconhecimento do Android)
   ASSISTENTE_MIC_FONTE=6          6 = reconhecimento (o padrão: divide o microfone com outros apps);
                                   7 = chamada de voz (corta eco, mas bloqueia o microfone dos outros apps)
-  ASSISTENTE_SILENCIO=0.8         segundos de silêncio para ela entender que você terminou
+  ASSISTENTE_SILENCIO=1.0         segundos de silêncio para ela entender que você terminou
+  ASSISTENTE_PALAVRAS=a,b,c       nomes e palavras suas para ela entender melhor (além dos de sempre)
   ASSISTENTE_SENSIBILIDADE=3      menor = ouve mais baixo (e mais barulho); maior = precisa falar mais alto
   ASSISTENTE_INTERROMPER=2.5      menor = interrompe mais fácil; maior = só com voz bem mais alta que a dela
 """
@@ -278,10 +279,14 @@ class Microfone:
         # o microfone do celular chega bem baixo (silêncio ~10, voz ~60-150): o limite segue o ambiente
         return max(self.ruido * _num("ASSISTENTE_SENSIBILIDADE", 3, 1.3, 20), _num("ASSISTENTE_LIMIAR_MIN", 25, 1, 5000))
 
-    def ouvir_frase(self, max_seg: float = 30) -> bytes | str | None:
-        """Espera você falar e devolve o som da frase (ou o texto que você digitou; None se parou)."""
+    def ouvir_frase(self, max_seg: float = 30, esperar_inicio: float = 0) -> bytes | str | None:
+        """Espera você falar e devolve o som da frase (ou o texto que você digitou; None se parou).
+        esperar_inicio: se > 0, desiste (devolve b"") se você não começar a falar nesse tempo."""
         limiar = self.limiar()
-        silencio_max = int(_num("ASSISTENTE_SILENCIO", 0.8, 0.4, 5) * BLOCOS_POR_SEG)
+        # pausa curta no começo ("Tanya, ... abre o zap") não corta; depois de falar um pouco, corta mais rápido
+        silencio_base = _num("ASSISTENTE_SILENCIO", 1.0, 0.4, 5)
+        silencio_max = int(silencio_base * BLOCOS_POR_SEG)
+        desiste = time.time() + esperar_inicio if esperar_inicio else 0
         antes = collections.deque(maxlen=12)  # 0,6 s antes de você começar (não corta a 1ª sílaba)
         frase, seguidos, silencio, com_voz = [], 0, 0, 0
         if self.inicio_frase:  # você interrompeu: já estava falando
@@ -289,6 +294,8 @@ class Microfone:
         while self.ativo:
             if not frase and not self.digitado.empty():
                 return self.digitado.get()
+            if desiste and not frase and time.time() > desiste:
+                return b""
             try:
                 dados, nivel = self.fila.get(timeout=0.25)
             except queue.Empty:
@@ -316,7 +323,9 @@ class Microfone:
             silencio = silencio + 1 if nivel < limiar * 0.7 else 0
             if nivel > limiar:
                 com_voz += 1
-            if silencio >= silencio_max or len(frase) >= max_seg * BLOCOS_POR_SEG:
+            # no começo da frase (menos de 1,5 s de voz) aceita uma pausa maior: você ainda está pensando
+            limite = silencio_max + (int(0.5 * BLOCOS_POR_SEG) if com_voz < 1.5 * BLOCOS_POR_SEG else 0)
+            if silencio >= limite or len(frase) >= max_seg * BLOCOS_POR_SEG:
                 if com_voz < 8:  # menos de 0,4 s de voz: tosse, estalo
                     frase, seguidos, silencio, com_voz = [], 0, 0, 0
                     antes.clear()
@@ -418,6 +427,22 @@ def eh_eco(ouvido: str, falado_por_ela: str) -> bool:
 PEDIDO = ("Transcreva exatamente o que a pessoa falou neste áudio, em português do Brasil, com pontuação. "
           "Responda só com a transcrição, sem comentários. Se não houver fala clara (só barulho, TV, música), "
           "responda apenas: [vazio]")
+# Para ela entender como uma pessoa entende: nomes e gírias que ele usa + o assunto da conversa.
+# O assistente atualiza CONTEXTO a cada fala.
+VOCABULARIO = ["Tanya", "Comandante", "Termux", "Nobrion", "Atacadão", "Araguaína", "Fellipe", "Groq", "Gemini",
+               "Claude", "WhatsApp", "zap", "Insta", "Kali", "nmap", "Drive", "Obsidian", "APK", "Fish"]
+CONTEXTO = ""
+
+
+def _pedido_com_contexto() -> str:
+    extra = os.getenv("ASSISTENTE_PALAVRAS", "")  # palavras suas, separadas por vírgula
+    palavras = VOCABULARIO + [p.strip() for p in extra.split(",") if p.strip()]
+    texto = PEDIDO + ("\nO falante é brasileiro, fala rápido e informal, com gírias; pode ter sotaque regional. "
+                      "Escreva o que ele quis dizer com as palavras certas (sem inventar), mantendo as gírias. "
+                      "Nomes e palavras que ele costuma usar: " + ", ".join(palavras[:60]) + ".")
+    if CONTEXTO:
+        texto += "\nA conversa até agora (use só para entender nomes e o assunto; transcreva SÓ o áudio):\n" + CONTEXTO[-700:]
+    return texto
 
 
 def aumentar(pcm: bytes) -> bytes:
@@ -480,7 +505,7 @@ def _pedir_transcricao(modelo: str, jeito: str, chave: str, b64: str, mime: str)
             f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent",
             headers={"x-goog-api-key": chave},
             json={"contents": [{"role": "user", "parts": [
-                    {"inline_data": {"mime_type": mime, "data": b64}}, {"text": PEDIDO}]}],
+                    {"inline_data": {"mime_type": mime, "data": b64}}, {"text": _pedido_com_contexto()}]}],
                   "generationConfig": {"temperature": 0}},
         )
         if r.status_code != 200:
@@ -491,7 +516,7 @@ def _pedir_transcricao(modelo: str, jeito: str, chave: str, b64: str, mime: str)
         "https://generativelanguage.googleapis.com/v1beta/interactions",
         headers={"x-goog-api-key": chave, "Api-Revision": "2026-05-20"},
         json={"model": modelo, "store": False, "input": [{"type": "user_input", "content": [
-            {"type": "audio", "data": b64, "mime_type": mime}, {"type": "text", "text": PEDIDO}]}]},
+            {"type": "audio", "data": b64, "mime_type": mime}, {"type": "text", "text": _pedido_com_contexto()}]}]},
     )
     if r.status_code != 200:
         return None, f"{r.status_code}: {r.text[:200]}"
@@ -564,7 +589,10 @@ def transcrever_groq(dados: bytes, mime: str) -> str | None:
         r = cliente().post("https://api.groq.com/openai/v1/audio/transcriptions",
                            headers={"Authorization": f"Bearer {chave}"},
                            files={"file": (nome, dados, mime)},
-                           data={"model": "whisper-large-v3", "language": "pt", "response_format": "json"})
+                           data={"model": "whisper-large-v3", "language": "pt", "response_format": "json",
+                                 "temperature": "0",
+                                 # o Whisper usa isto como "o que veio antes": acerta nomes e o assunto
+                                 "prompt": (", ".join(VOCABULARIO) + ". " + CONTEXTO[-300:])[-800:]})
     except httpx.HTTPError as e:
         print(f"  [ouvido Groq] sem conexão: {e}")
         return None

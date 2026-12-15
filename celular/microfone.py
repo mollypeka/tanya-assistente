@@ -9,7 +9,8 @@ Como funciona:
 
 Ajustes (no ~/.bashrc, opcionais):
   ASSISTENTE_MIC=0                desliga e volta ao jeito antigo (Enter + reconhecimento do Android)
-  ASSISTENTE_MIC_FONTE=7          7 = chamada de voz (corta eco, o padrão); 6 = reconhecimento; 1 = microfone puro
+  ASSISTENTE_MIC_FONTE=6          6 = reconhecimento (o padrão: divide o microfone com outros apps);
+                                  7 = chamada de voz (corta eco, mas bloqueia o microfone dos outros apps)
   ASSISTENTE_SILENCIO=0.8         segundos de silêncio para ela entender que você terminou
   ASSISTENTE_SENSIBILIDADE=3      menor = ouve mais baixo (e mais barulho); maior = precisa falar mais alto
   ASSISTENTE_INTERROMPER=2.5      menor = interrompe mais fácil; maior = só com voz bem mais alta que a dela
@@ -161,7 +162,7 @@ class Microfone:
         subprocess.run(["termux-microphone-record", "-q"], capture_output=True, timeout=15)
         self._arq = Path(tempfile.gettempdir()) / f"tanya_mic_{int(time.time())}.amr"
         self._arq.unlink(missing_ok=True)
-        fonte = str(int(_num("ASSISTENTE_MIC_FONTE", 7, 0, 10)))
+        fonte = str(int(_num("ASSISTENTE_MIC_FONTE", 6, 0, 10)))
         r = subprocess.run(
             [api, "MicRecorder", "-a", "record", "--es", "file", str(self._arq),
              "--es", "encoder", "amr_wb", "--ei", "format", "4",  # 4 = AMR_WB puro (dá para ler enquanto grava)

@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -112,17 +113,18 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Tela() {
     var aba by remember { mutableIntStateOf(0) }
-    val abas = listOf("Painel", "Habilidades", "Papéis", "Ajustes")
-    Column(Modifier.fillMaxSize().background(Fundo)) {
-        Text("Tanya Device Control", color = Verde, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 8.dp))
-        TabRow(selectedTabIndex = aba, containerColor = Fundo, contentColor = Verde) {
+    val abas = listOf("Chat", "Tarefas", "Habilidades", "Papéis", "Ajustes")
+    val chat = aba == 0
+    Column(Modifier.fillMaxSize().background(if (chat) Color(0xFF262624) else Fundo)) {
+        ScrollableTabRow(selectedTabIndex = aba, containerColor = if (chat) Color(0xFF262624) else Fundo,
+            contentColor = if (chat) Color(0xFFD97757) else Verde, edgePadding = 8.dp) {
             abas.forEachIndexed { i, t -> Tab(selected = aba == i, onClick = { aba = i }, text = { Text(t) }) }
         }
         when (aba) {
-            0 -> Painel()
-            1 -> HabilidadesTela()
-            2 -> PapeisTela()
+            0 -> ChatTela()
+            1 -> Painel()
+            2 -> HabilidadesTela()
+            3 -> PapeisTela()
             else -> Ajustes()
         }
     }
@@ -337,6 +339,27 @@ private fun Ajustes() {
                 prefs.geminiKey = chave
                 Toast.makeText(c, if (chave.isBlank()) "Chave apagada" else "Chave salva ✔", Toast.LENGTH_SHORT).show()
             }, Modifier.padding(top = 6.dp)) { Text("Salvar") }
+        }
+        Bloco("Chat e voz") {
+            var fish by remember { mutableStateOf(prefs.fishKey) }
+            var vozId by remember { mutableStateOf(prefs.fishVoz) }
+            Text("Com a Tanya do Termux ligada, a voz sai pelo Termux. Com o Termux desligado, o app fala " +
+                "com a voz Fish abaixo.", color = Color.Gray, fontSize = 12.sp)
+            Text("Chave do Fish Audio (sk-fish-...)", color = Color.Gray, fontSize = 12.sp)
+            OutlinedTextField(fish, { fish = it }, Modifier.fillMaxWidth(), singleLine = true)
+            Text("Voice ID", color = Color.Gray, fontSize = 12.sp)
+            OutlinedTextField(vozId, { vozId = it }, Modifier.fillMaxWidth(), singleLine = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                Button({
+                    prefs.fishKey = fish
+                    prefs.fishVoz = vozId
+                    Toast.makeText(c, "Voz salva ✔", Toast.LENGTH_SHORT).show()
+                }) { Text("Salvar voz") }
+                OutlinedButton({
+                    com.mollypeka.tanya.device.chat.Chat.limpar()
+                    Toast.makeText(c, "Conversa apagada do app", Toast.LENGTH_SHORT).show()
+                }) { Text("Limpar conversa") }
+            }
         }
         Bloco("IAs reservas (quando o Gemini bate o limite)") {
             var groq by remember { mutableStateOf(prefs.groqKey) }

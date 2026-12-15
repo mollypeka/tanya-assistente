@@ -22,6 +22,7 @@ import datetime
 import json
 import os
 import queue
+import random
 import re
 import shutil
 import signal
@@ -33,7 +34,10 @@ import time
 from pathlib import Path
 
 import acoes
+import atalhos as atalhos_mod
 import controle
+import memoria_tarefa
+import ponte_chat
 import nuvem
 import aprender as aprendizado  # (o nome aprender já é uma função daqui)
 import avatar as avatar_mod
@@ -45,7 +49,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
 NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
-VERSAO = "2026.12.13-pro"
+VERSAO = "2026.12.15-chat"
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
 CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,tânya,tanja,tanha,degurechaff").split(",")]
 
@@ -350,23 +354,47 @@ esta estou estava tenho tinha sobre entao aqui agora muito pouco qual quais quem
 fazer faz fala falar quero queria pode podia seria sera tanya major comandante""".split())
 
 
+_indice: dict = {}
+_indice_quando = 0.0
+
+
+def _indice_notas() -> list:
+    """As notas do cofre na memória (relê só as que mudaram, no máximo a cada 60 s): o cofre fica no
+    armazenamento do Android, que é lento, e ler tudo a cada frase deixava ela lenta."""
+    global _indice_quando
+    if time.time() - _indice_quando > 60:
+        fixas = {"Tanya.md", "Comandante.md", "Estado.md", "Leia-me.md", "Memória por tarefa.md", "Atalhos.md"}
+        vistos = set()
+        for arq in COFRE.rglob("*.md"):
+            if arq.name in fixas or "Lixeira" in arq.parts:
+                continue
+            try:
+                mtime = arq.stat().st_mtime
+            except OSError:
+                continue
+            vistos.add(arq)
+            if arq not in _indice or _indice[arq][0] != mtime:
+                conteudo = ler(arq)
+                _indice[arq] = (mtime, conteudo, sem_acento(conteudo))
+        for velho in set(_indice) - vistos:
+            _indice.pop(velho, None)
+        _indice_quando = time.time()
+    return [(a, m, c, sa) for a, (m, c, sa) in _indice.items()]
+
+
 def buscar_notas(texto: str, limite: int = 3, max_chars: int = 2400) -> str:
     """Procura no cofre as notas que têm a ver com o que o Comandante disse."""
     palavras = {w for w in re.findall(r"\w{4,}", sem_acento(texto))} - PALAVRAS_VAZIAS
     if not palavras or not COFRE.exists():
         return ""
-    fixas = {"Tanya.md", "Comandante.md", "Estado.md", "Leia-me.md"}
     achadas = []
-    for arq in COFRE.rglob("*.md"):
-        if arq.name in fixas or "Lixeira" in arq.parts:
-            continue
-        conteudo = ler(arq)
-        titulo, corpo = sem_acento(arq.stem), sem_acento(conteudo)
+    for arq, mtime, conteudo, corpo in _indice_notas():
+        titulo = sem_acento(arq.stem)
         pontos = sum(corpo.count(w) for w in palavras) + sum(5 for w in palavras if w in titulo)
         if arq.parent.name == "Diário":
             pontos *= 0.5  # conversas antigas valem menos que conhecimento
         if pontos:
-            achadas.append((pontos, arq.stat().st_mtime, arq, conteudo))
+            achadas.append((pontos, mtime, arq, conteudo))
     achadas.sort(key=lambda x: (x[0], x[1]), reverse=True)
     partes, total = [], 0
     for _, _, arq, conteudo in achadas[:limite]:
@@ -619,6 +647,74 @@ Você pode ter opiniões, gostos e humor próprios e mudar de ideia com o tempo,
 mas nunca mude os seus limites de conduta."""
 
 
+_cache_mem: dict = {}
+
+
+def _cacheado(nome: str, fazer, seg: int = 90):
+    """Lê o cofre no máximo a cada 90 s (o armazenamento do Android é lento)."""
+    quando, valor = _cache_mem.get(nome, (0.0, None))
+    if time.time() - quando > seg or valor is None:
+        valor = fazer()
+        _cache_mem[nome] = (time.time(), valor)
+    return valor
+
+
+def montar_sistema_tarefa(tipo: str, secoes: set) -> tuple[str, dict]:
+    """O prompt só com a memória que esse tipo de pedido precisa (memoria_tarefa.py). Devolve (prompt, seções)."""
+    hoje = datetime.date.today().strftime("%d/%m/%Y")
+    personalidade = _cacheado("personalidade", lambda: ARQ_PERSONALIDADE.read_text(encoding="utf-8").strip()
+                              if ARQ_PERSONALIDADE.exists() else "")
+    c: dict = {}
+    if "eu" in secoes:
+        c["eu"] = _cacheado("eu", lambda: "\n".join(ler(COFRE / "Tanya.md").splitlines()[-25:]))
+    if "comandante" in secoes:
+        c["comandante"] = _cacheado("comandante", lambda: "\n".join(f"- {f}" for f in fatos_comandante())
+                                    or "(ainda não sei nada sobre o usuário)")
+    if "estado" in secoes:
+        c["estado"] = _cacheado("estado", lambda: ler(COFRE / "Estado.md").strip() or "(sem registro)")
+    if "reflexao" in secoes:
+        c["reflexao"] = _cacheado("reflexao", lambda: ultima_reflexao() or "(nenhuma ainda)")
+    if "skills_catalogo" in secoes:
+        c["skills_catalogo"] = _cacheado("skills_catalogo", catalogo_skills)
+    if "aprendizado" in secoes:
+        c["aprendizado"] = _cacheado("aprendizado", aprendizado.secao_prompt)
+    acoes_txt = ""
+    if NO_CELULAR:
+        acoes_txt = acoes.INSTRUCOES if "acoes" in secoes else memoria_tarefa.acoes_resumidas(acoes.INSTRUCOES)
+        if "acoes" in secoes:
+            c["acoes"] = acoes_txt
+    pesquisa = ("- Você TEM internet: para notícias, preços, clima, resultados ou dúvidas atuais, use a ação pesquisar_web."
+                if NO_CELULAR else "- Use a pesquisa na internet quando a pergunta depender de informação atual.")
+    blocos = [f"""Você é {NOME}, uma assistente pessoal de voz, feminina, inteligente e espirituosa.
+Fale sempre em português do Brasil. Hoje é {hoje}. (Tipo de pedido agora: {tipo}.)
+
+{personalidade}
+
+Suas respostas serão FALADAS em voz alta (e também aparecem no chat do app), então:
+- Seja breve e natural, como numa conversa (1 a 4 frases, a menos que peçam detalhes).
+- Não use listas, asteriscos, emojis nem links, a menos que ele peça um texto escrito.
+{pesquisa}"""]
+    if "eu" in c:
+        blocos.append(f"Nota [[Tanya]] (quem você é e o que descobriu sobre si mesma):\n{c['eu']}")
+    if "comandante" in c:
+        blocos.append(f"Nota [[Comandante]] (o que você sabe sobre o usuário):\n{c['comandante']}")
+    if "estado" in c:
+        blocos.append(f"Nota [[Estado]] (seu humor da última vez):\n{c['estado']}")
+    if "reflexao" in c:
+        blocos.append(f"Sua última reflexão:\n{c['reflexao']}")
+    if "skills_catalogo" in c:
+        blocos.append(f"Suas skills (habilidades na pasta Skills do cofre):\n{c['skills_catalogo']}")
+    if c.get("aprendizado"):
+        blocos.append(c["aprendizado"])
+    blocos.append(INSTRUCOES_CEREBRO if "regras_cerebro" in secoes else
+                  "Se aprender algo que vale guardar, use <lembrar>fato</lembrar> ou <nota sobre=\"Tema\">...</nota> no fim.")
+    if "aprendizado" in secoes:
+        blocos.append(aprendizado.INSTRUCOES)
+    if acoes_txt:
+        blocos.append(acoes_txt)
+    return "\n\n".join(blocos), c
+
+
 def montar_sistema() -> str:
     fatos = fatos_comandante()
     lista = "\n".join(f"- {f}" for f in fatos) or "(ainda não sei nada sobre o usuário)"
@@ -862,9 +958,19 @@ def pensar_claude_pro(pedido: str) -> str:
     return pedir_claude_pro(sistema_atual, historico_compat[-8:] + [{"role": "user", "content": pedido}])
 
 
-def cerebros() -> list:
+RAPIDAS = ("Groq", "Cerebras")  # respondem em menos de 1 s
+
+
+def cerebros(rapido: bool = False) -> list:
     """Ordem: Gemini > Groq > Cerebras > Mistral > GitHub > NVIDIA > OpenRouter > Claude (pago).
+    rapido=True (conversa, comandos do celular): as IAs mais rápidas vêm primeiro e o Claude Pro por último.
     Se uma IA passar do limite, a próxima assume sozinha."""
+    if rapido and os.getenv("IA_RAPIDA", "1").strip() != "0":
+        normal = cerebros(False)
+        rapidas = [c for c in normal if c[0] in RAPIDAS]
+        pro = [c for c in normal if c[0] == "Claude Pro"]
+        resto = [c for c in normal if c not in rapidas and c not in pro]
+        return rapidas + resto + pro
     lista = []
     gemini_depois = os.getenv("IA_GEMINI_POR_ULTIMO", "0").strip() == "1"
     if usa_gemini() and not gemini_depois and time.time() >= _provedor_esgotado.get("Gemini", 0):
@@ -891,15 +997,26 @@ def pensar(fala: str) -> str:
         nova_conversa()
     elif not historico and not historico_compat:
         nova_conversa()
+    global sistema_atual
+    mt = memoria_tarefa.memoria()
+    tipo = _tipo_forcado or mt.tipo(fala)
+    secoes = mt.secoes(tipo)
+    sistema_atual, conteudos = montar_sistema_tarefa(tipo, secoes)
     contexto = ""
-    skill = buscar_skills(fala)
+    skill = buscar_skills(fala) if "skills_trechos" in secoes else ""
     if skill:
         contexto += f"(Trechos de skill para este pedido:\n{skill})\n\n"
-    notas = buscar_notas(fala)
+        conteudos["skills_trechos"] = skill
+    notas = buscar_notas(fala) if "notas" in secoes else ""
     if notas:
         contexto += f"(Notas do seu cérebro que podem ajudar:\n{notas})\n\n"
+        conteudos["notas"] = notas
     pedido = f"{contexto}O Comandante disse: {fala}" if contexto else fala
-    lista = cerebros()
+    rapido = mt.rapido(tipo, fala)
+    print(f"  [memória] tipo {tipo} ({'rápido' if rapido else 'pesado'}): {', '.join(sorted(secoes))}"
+          f" · prompt {len(sistema_atual) + len(pedido)} letras")
+    ponte_chat.status(f"pensando ({tipo})")
+    lista = cerebros(rapido)
     for i, (nome, funcao) in enumerate(lista):
         try:
             texto = funcao(pedido)
@@ -911,13 +1028,42 @@ def pensar(fala: str) -> str:
                             "Me dá um minuto, ou coloque mais uma chave grátis.")
                 return str(e)  # nenhum cérebro respondeu: não vai para o diário
             print(f"  [cérebro] {nome} falhou, tentando {lista[i + 1][0]}...")
+            ponte_chat.status(f"{nome} falhou, tentando {lista[i + 1][0]}")
+    ponte_chat.estado(cerebro=nome)
     texto, novas = acoes.extrair(texto)
     PENDENTES.extend(novas)
+    _aprender_turno(fala, tipo, novas, texto, conteudos)
     texto = limpar_para_fala(guardar_no_cerebro(texto))
     historico_compat.extend([{"role": "user", "content": fala}, {"role": "assistant", "content": texto}])
     anotar_diario(fala, texto)
     trocas += 1
     return texto
+
+
+_tipo_forcado = ""   # quando o resultado de uma ação volta para o cérebro, mantém o tipo do pedido original
+_turnos_mt = 0
+
+
+def _aprender_turno(fala: str, tipo: str, novas: list, texto: str, conteudos: dict) -> None:
+    """Ela aprende: que palavras são de que tipo, que memória serviu, e que pedidos viram atalho."""
+    global _turnos_mt
+    if _tipo_forcado:
+        return  # resultado de ação: não é um pedido novo
+    try:
+        mt = memoria_tarefa.memoria()
+        real = mt.aprender(fala, tipo, [n for n, _ in novas], texto, conteudos)
+        if real != tipo:
+            print(f"  [memória] aprendi: esse pedido era do tipo {real}, não {tipo}")
+        frase = ATALHOS.observar(fala, novas, re.sub(r"<[^>]+>.*?</[^>]+>", "", texto, flags=re.S).strip())
+        if frase:
+            print(f"  [atalho] aprendi: \"{frase}\" agora eu faço na hora")
+            ponte_chat.status(f"aprendi um atalho: {frase}")
+        _turnos_mt += 1
+        if _turnos_mt % 15 == 0 and COFRE.exists():
+            (COFRE / "Memória por tarefa.md").write_text(mt.resumo(), encoding="utf-8")
+            (COFRE / "Atalhos.md").write_text(ATALHOS.resumo(), encoding="utf-8")
+    except Exception as e:
+        print(f"  [memória] {e}")
 
 
 PEDIDO_REFLEXAO = """Agora você está sozinha, pensando, sem o Comandante ouvindo.
@@ -1152,6 +1298,17 @@ _mixer_pronto = False
 MIC = None                 # microfone contínuo do celular (microfone.py), se ligado
 AVATAR = None              # a personagem na tela (avatar.py), se ligada
 PENDENTES: list = []       # ações que o cérebro pediu (acoes.py)
+ATALHOS = atalhos_mod.Atalhos()   # pedidos que ela faz na hora, sem IA (atalhos.py)
+
+
+class TextoApp(str):
+    """Uma fala que veio do chat do app Tanya Device."""
+
+
+ENTRADA: queue.Queue = queue.Queue()  # falas do app (e do teclado no modo texto)
+_turno_do_app = False      # a fala de agora veio do app
+_voz_app = True            # o app pediu para ela falar em voz alta também
+_turno_voz = True          # nesta resposta, ela fala em voz alta?
 _calar = threading.Event() # você tocou na personagem: ela para de falar
 SENTIDOS = None            # o que ela percebe no celular (sentidos.py)
 _fala_lock = threading.RLock()  # uma fala de cada vez (conversa ou comentário)
@@ -1181,6 +1338,9 @@ def _falar(texto: str) -> None:
     print(f"{NOME}: {texto}")
     _foi_interrompida = False
     if not texto:
+        return
+    ponte_chat.registrar("tanya", texto)
+    if not _turno_voz:  # o app pediu só texto
         return
     _ultima_fala = texto
     comeco = [None]
@@ -1465,9 +1625,21 @@ def dormindo() -> bool:
     return MODO_CHAMAR and time.time() > _ativa_ate
 
 
+def _do_app() -> str:
+    """Pega uma fala que chegou pelo chat do app (sem esperar)."""
+    try:
+        return ENTRADA.get_nowait()
+    except queue.Empty:
+        return ""
+
+
 def ouvir() -> str:
     global _veio_digitado
     _veio_digitado = False
+    vinda = _do_app()
+    if vinda:
+        _veio_digitado = True
+        return vinda
     if NO_CELULAR and MIC and MIC.ativo:
         # Microfone contínuo: espera você falar, percebe quando parou e o Gemini transcreve.
         if not _foi_interrompida:
@@ -1716,6 +1888,9 @@ def main() -> None:
         controle.ouvir_botoes({"pausar": _pausar, "retomar": _retomar, "calar": _calar.set,
                                "desligar": lambda: os.kill(os.getpid(), signal.SIGINT)})
         controle.notificar()
+    if os.getenv("ASSISTENTE_CHAT_APP", "1").strip() != "0":  # o chat do app Tanya Device conversa com ela
+        ponte_chat.estado(nome=NOME, versao=VERSAO)
+        ponte_chat.iniciar(_receber_do_app)
     try:
         conversar(modo_texto, apertar_enter, livre)
     finally:
@@ -1753,10 +1928,20 @@ def conversar(modo_texto: bool, apertar_enter: bool, livre: bool = False) -> Non
         threading.Thread(target=_ler_teclado, daemon=True).start()
         print("  [dica] Pode falar OU digitar aqui no Termux e apertar Enter, a qualquer hora."
               " Enter sozinho corta a fala dela.")
-    global _ativa_ate, _ultimo_comentario
+    global _ativa_ate, _ultimo_comentario, _turno_do_app, _turno_voz, _tipo_forcado
+    if modo_texto and ponte_chat._ligada:
+        threading.Thread(target=_ler_teclado_texto, daemon=True).start()
     while True:
+        _turno_do_app, _turno_voz, _tipo_forcado = False, True, ""
         try:
-            if modo_texto:
+            if modo_texto and ponte_chat._ligada:
+                print("Você: ", end="", flush=True)
+                fala = ENTRADA.get()
+                if fala is None:
+                    break
+                if isinstance(fala, TextoApp):
+                    print(fala)
+            elif modo_texto:
                 fala = input("Você: ").strip()
             else:
                 digitou = ""
@@ -1767,13 +1952,19 @@ def conversar(modo_texto: bool, apertar_enter: bool, livre: bool = False) -> Non
             break
         if not fala:
             continue
+        _turno_do_app = isinstance(fala, TextoApp)
+        _turno_voz = _voz_app if _turno_do_app else True
+        fala = str(fala).strip()
+        if not _turno_do_app:
+            ponte_chat.registrar("voce", fala)  # o que você falou no microfone também aparece no app
         if SENTIDOS:
             SENTIDOS.ultima_conversa = time.time()
         if not modo_texto:
             print(f"Você: {fala}")
 
         baixa = fala.lower()
-        precisa_nome = not modo_texto and not apertar_enter and (not livre or MODO_CHAMAR) and not _veio_digitado
+        precisa_nome = (not modo_texto and not apertar_enter and (not livre or MODO_CHAMAR) and not _veio_digitado
+                        and not _turno_do_app)
         chamou = any(p in baixa for p in CHAMADAS)
         resto = fala
         for p in CHAMADAS + ["major", "majora"]:
@@ -1815,6 +2006,20 @@ def conversar(modo_texto: bool, apertar_enter: bool, livre: bool = False) -> Non
             inicio = _ultima_fala.rfind(" ", 0, max(0, len(_dito_ate) - 20)) + 1
             falar(_ultima_fala[inicio:])
             continue
+        atalho = ATALHOS.procurar(resto or fala)
+        if atalho:  # pedido conhecido: faz na hora, sem esperar a IA
+            t = time.time()
+            if isinstance(atalho, str):
+                falar(atalho)
+            else:
+                nome_a, args_a, fala_a = atalho
+                print(f"  [atalho] {nome_a} {' | '.join(args_a)}")
+                ponte_chat.status(f"atalho: {nome_a}")
+                resultado = acoes.executar(nome_a, args_a)
+                falar(resultado or fala_a or random.choice(atalhos_mod.OK))
+            print(f"  [atalho em {time.time() - t:.1f} s]")
+            _ativa_ate = time.time() + SEGUNDOS_CONVERSA
+            continue
         pedido = fala
         if _foi_interrompida:  # ela foi cortada: sabe até onde chegou e não repete tudo
             trecho = _dito_ate[-160:].strip()
@@ -1834,6 +2039,26 @@ def conversar(modo_texto: bool, apertar_enter: bool, livre: bool = False) -> Non
         if PENDENTES:
             fazer_acoes(modo_texto, apertar_enter)
         _ativa_ate = time.time() + SEGUNDOS_CONVERSA
+
+
+def _receber_do_app(texto: str, voz_ligada: bool) -> None:
+    """O app Tanya Device mandou uma mensagem pelo chat."""
+    global _voz_app
+    _voz_app = voz_ligada
+    _calar.set()  # mensagem nova corta a fala dela, como digitar no Termux
+    if _pausada():
+        _retomar()
+    if MIC and MIC.ativo:
+        MIC.digitado.put(TextoApp(texto))
+    else:
+        ENTRADA.put(TextoApp(texto))
+
+
+def _ler_teclado_texto() -> None:
+    """Modo texto com o chat do app ligado: o teclado também vai para a fila."""
+    for linha in sys.stdin:
+        ENTRADA.put(linha.rstrip("\n"))
+    ENTRADA.put(None)
 
 
 def _vigiar_sono() -> None:
@@ -2035,19 +2260,30 @@ def _ler_mensagens(primeira: dict) -> None:
 SIM = re.compile(r"\b(sim|confirmo|confirma|pode|manda|isso|claro|bora|ok|beleza|faz|liga)\b")
 
 
+def _ler_resposta(modo_texto: bool, apertar_enter: bool) -> str:
+    """A resposta dele a uma pergunta dela (confirmação), venha do teclado, do microfone ou do app."""
+    try:
+        if modo_texto and ponte_chat._ligada:
+            print("Você: ", end="", flush=True)
+            r = ENTRADA.get()
+            return str(r or "")
+        if modo_texto:
+            return input("Você: ")
+        if apertar_enter:
+            input("[Enter para responder] ")
+        return ouvir()
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
+
 def fazer_acoes(modo_texto: bool, apertar_enter: bool, nivel: int = 0) -> None:
     """Executa o que o cérebro pediu. Ligar e SMS só depois de você confirmar."""
+    global _tipo_forcado
     def perguntar_por_voz(texto: str, tipo: str) -> str:
         falar(texto + (" Sim ou não?" if tipo == "confirmar" else ""))
-        try:
-            if modo_texto:
-                resp = input("Você: ")
-            else:
-                if apertar_enter:
-                    input("[Enter para responder] ")
-                resp = ouvir()
-        except (EOFError, KeyboardInterrupt):
-            resp = ""
+        resp = _ler_resposta(modo_texto, apertar_enter)
+        if resp and not _veio_digitado:
+            ponte_chat.registrar("voce", resp)
         if not modo_texto:
             print(f"Você: {resp}")
         if tipo != "confirmar":
@@ -2059,6 +2295,7 @@ def fazer_acoes(modo_texto: bool, apertar_enter: bool, nivel: int = 0) -> None:
     PENDENTES.clear()
     for nome, args in pedidos:
         print(f"  [ação] {nome} {' | '.join(args)}")
+        ponte_chat.status(f"ação: {nome}")
         args, quem, erro = acoes.resolver_contato(nome, args)  # "liga pra Maria" -> número da agenda
         if erro:
             falar(erro)
@@ -2071,15 +2308,9 @@ def fazer_acoes(modo_texto: bool, apertar_enter: bool, nivel: int = 0) -> None:
                 falar("Posso rodar o comando que está na tela? Diz sim ou não.")
             else:
                 falar(f"Confirma: {acoes.descrever(nome, args, quem)}?")
-            try:
-                if modo_texto:
-                    resposta = input("Você: ")
-                else:
-                    if apertar_enter:
-                        input("[Enter para responder] ")
-                    resposta = ouvir()
-            except (EOFError, KeyboardInterrupt):
-                resposta = ""
+            resposta = _ler_resposta(modo_texto, apertar_enter)
+            if resposta and not _veio_digitado:
+                ponte_chat.registrar("voce", resposta)
             if not modo_texto:
                 print(f"Você: {resposta}")
             if not SIM.search(acoes.sem_acento(resposta)) or re.search(r"\bnao\b", acoes.sem_acento(resposta)):
@@ -2097,6 +2328,7 @@ def fazer_acoes(modo_texto: bool, apertar_enter: bool, nivel: int = 0) -> None:
             # o resultado volta para o cérebro, que responde (e pode aprender com ele)
             if AVATAR:
                 AVATAR.estado("pensando")
+            _tipo_forcado = memoria_tarefa.ACAO_TIPO.get(nome, "pesquisa")
             resposta = pensar(f"(Resultado de {nome} {' | '.join(args)}:\n{resultado[:7000]}\n)\n"
                               "Responda ao que ele pediu com base nisso, curto e falado, com suas palavras "
                               "(resuma, não leia trechos longos). Diga de onde tirou se tiver fonte. "

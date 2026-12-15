@@ -88,9 +88,21 @@ class MicService : Service() {
     @SuppressLint("MissingPermission")
     private fun gravar() {
         val minimo = AudioRecord.getMinBufferSize(TAXA, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        // VOICE_RECOGNITION e "não sensível": o Android divide o microfone com os outros apps (Zap, gravador,
+        // ligação). Com VOICE_COMMUNICATION o Android trata como chamada e os outros apps ficam sem som.
         val rec = try {
-            AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, TAXA, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, maxOf(minimo, BLOCO * 8))
+            if (Build.VERSION.SDK_INT >= 30) {
+                AudioRecord.Builder()
+                    .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(TAXA)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                    .setBufferSizeInBytes(maxOf(minimo, BLOCO * 8))
+                    .setPrivacySensitive(false)
+                    .build()
+            } else {
+                AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, TAXA, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, maxOf(minimo, BLOCO * 8))
+            }
         } catch (e: Exception) { null }
         if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
             rec?.release()

@@ -61,6 +61,24 @@ class Prefs(context: Context) {
         get() = sp.getString("groq_key", "") ?: ""
         set(v) = sp.edit().putString("groq_key", v.trim()).apply()
 
+    /** Chat: ela também fala as respostas em voz alta? */
+    var chatVoz: Boolean
+        get() = sp.getBoolean("chat_voz", true)
+        set(v) = sp.edit().putBoolean("chat_voz", v).apply()
+
+    /** Voz da Tanya no app quando o Termux está desligado (Fish Audio). */
+    var fishKey: String
+        get() = sp.getString("fish_key", "") ?: ""
+        set(v) = sp.edit().putString("fish_key", v.trim()).apply()
+
+    var fishVoz: String
+        get() = sp.getString("fish_voz", "f8c62d0d4fae46f8b44ab141e990a7e2") ?: ""
+        set(v) = sp.edit().putString("fish_voz", v.trim()).apply()
+
+    var fishModelo: String
+        get() = sp.getString("fish_modelo", "s3-pro-free") ?: "s3-pro-free"
+        set(v) = sp.edit().putString("fish_modelo", v.trim()).apply()
+
     var openrouterKey: String
         get() = sp.getString("openrouter_key", "") ?: ""
         set(v) = sp.edit().putString("openrouter_key", v.trim()).apply()

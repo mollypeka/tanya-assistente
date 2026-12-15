@@ -116,6 +116,51 @@ def test_voz_da_fish_quando_escolhida(monkeypatch):
     assert [n for n, _ in assistente.cerebros()] == ["cérebro próprio"]  # o cérebro continua só dela
 
 
+def test_pesquisa_na_internet_volta_para_o_cerebro_dela(monkeypatch):
+    pedidos = []
+
+    def cerebro(pedido):
+        pedidos.append(pedido)
+        return "<pesquisar>clima São Paulo hoje</pesquisar>" if len(pedidos) == 1 else "Vai chover, leva guarda-chuva."
+
+    monkeypatch.setattr(assistente, "pesquisar_web", lambda q: f"- Climatempo: chuva à tarde em {q}")
+    assert assistente.responder_com_pesquisa(cerebro("vai chover?"), "vai chover?", cerebro) == \
+        "Vai chover, leva guarda-chuva."
+    assert "Resultados da internet" in pedidos[1] and "chuva à tarde" in pedidos[1]
+
+
+def test_sem_internet_ela_avisa_e_responde_sozinha(monkeypatch):
+    monkeypatch.setattr(assistente, "pesquisar_web", lambda q: None)
+    pedidos = []
+
+    def cerebro(pedido):
+        pedidos.append(pedido)
+        return "Estou sem internet, mas acho que vai chover."
+
+    texto = assistente.responder_com_pesquisa("<pesquisar>clima</pesquisar>", "vai chover?", cerebro)
+    assert texto.startswith("Estou sem internet") and "não funcionou" in pedidos[0]
+
+
+def test_internet_desligada_nem_tenta(monkeypatch):
+    monkeypatch.setenv("TANYA_INTERNET", "0")
+    monkeypatch.setattr(assistente, "pesquisar_web", lambda q: pytest.fail("pesquisou com a internet desligada"))
+    assistente.responder_com_pesquisa("<pesquisar>x</pesquisar>", "p", lambda p: "ok")
+
+
+def test_anotacao_sem_fechar_nao_vira_fala(monkeypatch, tmp_path):
+    monkeypatch.setattr(assistente, "COFRE", tmp_path)
+    texto = assistente.guardar_no_cerebro("É 144, idiota. <lembrar>o Comandante gosta de contas")
+    assert texto.strip() == "É 144, idiota."
+    assert assistente.limpar_para_fala("Leva guarda-chuva.<br/>Sério.") == "Leva guarda-chuva. Sério."
+
+
+def test_pesquisa_sem_conexao_devolve_none():
+    def caiu(q, n):
+        raise OSError("sem rede")
+
+    assert assistente.pesquisar_web("x", buscar=caiu) is None
+
+
 def test_ouvido_ignora_frase_inventada_no_silencio(monkeypatch):
     class Parte:
         def __init__(self, t):

@@ -29,6 +29,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import mente
 import voz
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
@@ -66,6 +67,7 @@ SEGUNDOS_CONVERSA = 40      # depois de chamar, ela escuta sem precisar do nome 
 MAX_MENSAGENS = 60          # depois disso a conversa recomeça (a memória permanente continua)
 
 NO_CELULAR = "com.termux" in os.environ.get("PREFIX", "")  # rodando no Termux (Android)
+APARELHO = "celular" if NO_CELULAR else "PC"  # assina o que esta Tanya guarda na mente coletiva
 
 PASTA = Path(__file__).resolve().parent
 ARQ_MEMORIA = PASTA / "memoria.json"
@@ -226,6 +228,7 @@ def preparar_cofre() -> None:
             "- Opiniões/: opiniões próprias dela\n"
             "- Diário/: o que aconteceu em cada dia\n"
             "- Reflexões/: o que ela pensou sozinha depois das conversas\n"
+            "- Aprendizado/: o caderno de aulas (aulas.jsonl) que vira treino do cérebro dela\n"
             "- Skills/: habilidades. Coloque aqui arquivos .md ou .txt (ou pastas com SKILL.md).\n"
             "  Podem ser enormes: ela lê só os pedaços que servem para cada pedido.\n\n"
             "Você pode editar qualquer nota: ela passa a saber o que estiver escrito.\n"
@@ -251,6 +254,29 @@ def preparar_cofre() -> None:
             + "".join(f"- {f}\n" for f in antigos),
             encoding="utf-8",
         )
+
+
+LEIA_APRENDIZADO = """# Aprendizado
+
+Caderno de aulas da [[Tanya]]: cada conversa vira uma linha de `aulas.jsonl`
+(pedido, resposta, quem respondeu, aparelho). É o material dos treinos do cérebro dela.
+
+- `nota`: dê de 0 a 10 para a resposta (vazio = ainda sem nota).
+- `correcao`: escreva a resposta certa quando ela errar. As correções valem mais no treino.
+- Só entram no treino as linhas em que `quem` é `tanya` (respostas do cérebro próprio).
+"""
+
+
+def anotar_aula(pedido: str, resposta: str, quem: str) -> None:
+    """Guarda a conversa no caderno de aulas (Aprendizado/aulas.jsonl)."""
+    pasta = COFRE / "Aprendizado"
+    pasta.mkdir(parents=True, exist_ok=True)
+    if not (pasta / "Leia-me.md").exists():
+        (pasta / "Leia-me.md").write_text(LEIA_APRENDIZADO, encoding="utf-8")
+    linha = {"data": datetime.datetime.now().isoformat(timespec="seconds"), "aparelho": APARELHO,
+             "quem": quem, "pedido": pedido, "resposta": resposta, "nota": None, "correcao": None}
+    with (pasta / "aulas.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(linha, ensure_ascii=False) + "\n")
 
 
 def fatos_comandante() -> list[str]:
@@ -341,6 +367,8 @@ def guardar_no_cerebro(texto: str) -> str:
             )
             print(f"  [cérebro] humor: {conteudo}")
     texto = TAG.sub("", texto)
+    # marcação aberta e nunca fechada: o que vem depois é anotação, não é para falar
+    texto = re.sub(r"<(lembrar|nota|opiniao|eu|humor|skill)\b[^>]*>.*$", "", texto, flags=re.S | re.I)
     return re.sub(r"</?(lembrar|nota|opiniao|eu|humor|skill)\b[^>]*>", "", texto, flags=re.I)
 
 
@@ -663,7 +691,12 @@ def montar_sistema() -> str:
     reflexao = ultima_reflexao() or "(nenhuma ainda)"
     hoje = datetime.date.today().strftime("%d/%m/%Y")
     personalidade = ARQ_PERSONALIDADE.read_text(encoding="utf-8").strip() if ARQ_PERSONALIDADE.exists() else ""
-    if so_local() or usa_gemini():
+    if so_local() and internet_ligada():
+        pesquisa = ("- Você pensa sozinha, sem internet, mas pode PESQUISAR na internet: quando a resposta depender"
+                    " de informação atual ou que você não sabe (notícias, preços, clima, resultados, eventos),"
+                    " responda SOMENTE com <pesquisar>termos da busca</pesquisar> e você vai receber os resultados."
+                    " No resto, responda direto, sem pesquisar.")
+    elif so_local() or usa_gemini():
         pesquisa = "- Você não tem acesso à internet: para notícias, preços e clima de hoje, avise que não consegue ver informação em tempo real."
     else:
         pesquisa = "- Use a pesquisa na internet quando a pergunta depender de informação atual (notícias, preços, clima, resultados)."
@@ -713,6 +746,51 @@ def pensar_compat(pedido: str) -> str:
     )
 
 
+# Internet: o cérebro continua sendo só o dela; ela só lê o resultado de uma pesquisa
+# (DuckDuckGo, sem chave e sem IA no meio). TANYA_INTERNET=0 deixa ela 100% offline.
+PESQUISA_TAG = re.compile(r"<pesquisar>(.*?)</pesquisar>", re.S | re.I)
+
+
+def internet_ligada() -> bool:
+    return os.getenv("TANYA_INTERNET", "1").strip() != "0"
+
+
+def pesquisar_web(consulta: str, max_resultados: int = 5, buscar=None) -> str | None:
+    """Títulos e resumos dos primeiros resultados, ou None se não houver internet."""
+    try:
+        if buscar is None:
+            from ddgs import DDGS
+
+            def buscar(q, n):
+                return DDGS().text(q, region="br-pt", max_results=n)
+
+        resultados = buscar(consulta, max_resultados) or []
+    except Exception as e:
+        print(f"  [internet] não consegui pesquisar: {e}")
+        return None
+    linhas = [f"- {r.get('title', '')}: {r.get('body', '')} ({r.get('href', '')})" for r in resultados]
+    return "\n".join(linhas)[:3000] or None
+
+
+def responder_com_pesquisa(texto: str, pedido: str, funcao) -> str:
+    """Se ela pediu <pesquisar>, busca e pergunta de novo ao cérebro dela com os resultados."""
+    m = PESQUISA_TAG.search(texto)
+    if not m:
+        return texto
+    consulta = " ".join(m.group(1).split())[:200]
+    achado = None
+    if internet_ligada() and consulta:
+        print(f"  [internet] pesquisando: {consulta}")
+        achado = pesquisar_web(consulta)
+    if achado:
+        extra = (f"(Resultados da internet para \"{consulta}\":\n{achado}\n"
+                 "Responda ao Comandante usando isso, do seu jeito, sem pedir outra pesquisa e sem ler links.)")
+    else:
+        extra = ("(A pesquisa na internet não funcionou agora. Diga que está sem internet e responda"
+                 " com o que você já sabe, sem pedir outra pesquisa.)")
+    return PESQUISA_TAG.sub("", funcao(f"{pedido}\n\n{extra}"))
+
+
 def pensar_local(pedido: str) -> str:
     return pedir_local(
         [{"role": "system", "content": sistema_atual}]
@@ -754,6 +832,9 @@ def pensar(fala: str) -> str:
     for i, (nome, funcao) in enumerate(lista):
         try:
             texto = funcao(pedido)
+            if funcao is pensar_local:
+                texto = responder_com_pesquisa(texto, pedido, funcao)
+            quem = "tanya" if funcao is pensar_local else nome
             break
         except FalhaCerebro as e:
             if i + 1 == len(lista):
@@ -762,6 +843,8 @@ def pensar(fala: str) -> str:
     texto = limpar_para_fala(guardar_no_cerebro(texto))
     historico_compat.extend([{"role": "user", "content": fala}, {"role": "assistant", "content": texto}])
     anotar_diario(fala, voz.sem_tons(texto))
+    anotar_aula(fala, texto, quem)
+    mente.guardar_em_segundo_plano(COFRE, "conversa", APARELHO)  # a outra Tanya também aprende
     trocas += 1
     return texto
 
@@ -972,6 +1055,7 @@ def verificar_chave() -> None:
 
 def limpar_para_fala(texto: str) -> str:
     texto = re.sub(r"https?://\S+", "", texto)
+    texto = re.sub(r"<br\s*/?>", " ", texto, flags=re.I)  # quebra de linha em HTML
     # tira markdown, mas guarda as marcas de tom como <whisper>...</whisper>
     partes = re.split(f"({voz._ESCOPO.pattern})", texto, flags=re.I)
     texto = "".join(p if i % 2 else re.sub(r"[*#_`<>|]", "", p) for i, p in enumerate(partes))
@@ -1433,6 +1517,8 @@ def main() -> None:
             print("  [dica] Para usar grátis, configure GEMINI_API_KEY (veja o CELULAR.md).")
     preparar_cofre()
     print(f"  [cérebro] cofre do Obsidian: {COFRE}")
+    if mente.ativa(COFRE):
+        print(f"  [mente coletiva] {mente.puxar(COFRE)}")
     if NO_CELULAR and "storage" not in COFRE.parts:
         print("  [dica] Para abrir o cérebro dela no app Obsidian, rode uma vez:  termux-setup-storage")
     nova_conversa()
@@ -1440,6 +1526,9 @@ def main() -> None:
         conversar(modo_texto, apertar_enter)
     finally:
         refletir()  # antes de desligar, ela pensa sobre a conversa
+        if mente.ativa(COFRE):
+            enviou = mente.guardar(COFRE, "fim da conversa", APARELHO)
+            print(f"  [mente coletiva] {'aprendizado enviado' if enviou else 'guardado aqui; envio na próxima vez'}")
 
 
 def conversar(modo_texto: bool, apertar_enter: bool) -> None:

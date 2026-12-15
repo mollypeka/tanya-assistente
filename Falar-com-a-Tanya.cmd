@@ -28,6 +28,9 @@ if errorlevel 1 (
   timeout /t 5 /nobreak >nul
 )
 
+rem Atualiza o codigo da Tanya (se houver versao nova no GitHub); sem internet, segue com o atual
+git pull --ff-only -q >nul 2>&1
+
 echo.
 .venv\Scripts\python.exe assistente.py %2 %3
 pause

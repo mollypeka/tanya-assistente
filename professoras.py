@@ -9,7 +9,7 @@ do jeito da Tanya. As correções vão para Aprendizado/correcoes.jsonl. Elas se
 É o revezamento das IAs grátis da Tanya do celular: quando uma passa do limite do plano grátis,
 vai para a próxima. Cada uma só entra se a chave existir.
 
-Só modelos de licença ABERTA ensinam (gpt-oss, Qwen, DeepSeek, GLM, Kimi), porque é permitido
+Só modelos de licença ABERTA ensinam (gpt-oss, Qwen, DeepSeek, GLM, Kimi, Nemotron), porque é permitido
 treinar com o que eles escrevem. Gemini, GPT, Claude, Grok, Cohere e Llama ficam de fora.
 
 Ajustes:  TANYA_PROFESSORAS=0  desliga     TANYA_CORRECOES_DIA=40  quantas correções por dia
@@ -31,7 +31,7 @@ PROVEDORES = [
     ("Groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1", ["openai/gpt-oss-120b", "qwen/qwen3-32b", "gpt-oss"]),
     ("OpenRouter", "OPENROUTER_API_KEY", "https://openrouter.ai/api/v1",
      ["deepseek/deepseek-chat-v3.1:free", "qwen/qwen3-235b-a22b:free", "openai/gpt-oss-120b:free", "z-ai/glm-4.5-air:free",
-      "moonshotai/kimi-k2:free", "deepseek", "qwen", "gpt-oss", "z-ai/glm-5", "glm", "kimi"]),
+      "moonshotai/kimi-k2:free", "deepseek", "qwen", "gpt-oss", "z-ai/glm-5", "glm", "kimi", "nemotron-3-ultra", "nemotron-3.5-super", "nemotron"]),
     ("NVIDIA", "NVIDIA_API_KEY", "https://integrate.api.nvidia.com/v1", ["openai/gpt-oss-120b", "qwen", "deepseek"]),
     ("Chutes", "CHUTES_API_KEY", "https://llm.chutes.ai/v1", ["deepseek", "qwen", "glm"]),
     ("SiliconFlow", "SILICONFLOW_API_KEY", "https://api.siliconflow.cn/v1", ["qwen", "deepseek", "glm"]),
@@ -41,12 +41,17 @@ PROVEDORES = [
     ("Ollama Cloud", "OLLAMA_API_KEY", "https://ollama.com/v1", ["gpt-oss", "qwen", "deepseek"]),
 ]
 # famílias de licença aberta que permitem treinar com as respostas
-ABERTOS = ("gpt-oss", "qwen", "deepseek", "glm", "kimi")
+ABERTOS = ("gpt-oss", "qwen", "deepseek", "glm", "kimi", "nemotron")
 
 PEDIDO = """Você é professora de uma assistente de voz chamada Tanya. Ela é sarcástica, debochada e carinhosa
 do jeito dela, fala português do Brasil e responde curto (as respostas são faladas em voz alta).
 Personalidade dela:
 {personalidade}
+
+O que ela CONSEGUE fazer (não corrija como se ela não pudesse): pensa num cérebro próprio, offline, sem outras IAs;
+pesquisa na internet quando precisa de algo atual; estuda sozinha; lê arquivos que o Comandante passa; roda comandos
+e instala pacotes depois de ele confirmar; instala skills; guarda memórias com marcações no fim da resposta.
+Marcas de tom como [sarcastic] ou [sighing] e <emphasis>...</emphasis> são permitidas (a voz usa), mas com moderação.
 
 O Comandante (usuário) disse:
 {pedido}
@@ -68,8 +73,8 @@ def disponiveis() -> list[tuple]:
     return [p for p in PROVEDORES if os.getenv(p[1], "").strip() and _descanso.get(p[0], 0) < time.time()]
 
 
-def _modelo(prov: tuple) -> str | None:
-    """Escolhe o primeiro modelo preferido (e aberto) que o serviço tem hoje."""
+def _modelos(prov: tuple) -> list[str]:
+    """Os modelos abertos que o serviço tem hoje, na ordem de preferência."""
     nome, var, url, prefs = prov
     try:
         r = httpx.get(f"{url}/models", headers={"Authorization": f"Bearer {os.getenv(var).strip()}"}, timeout=20)
@@ -79,39 +84,52 @@ def _modelo(prov: tuple) -> str | None:
     if "openrouter.ai" in url:  # lá só os modelos grátis (terminam em :free); nunca gastar dinheiro
         ids = [i for i in ids if i.endswith(":free")]
         if not ids:
-            return None
+            return []
+    if not ids:
+        return [prefs[0]] if any(a in prefs[0].lower() for a in ABERTOS) else []
+    achados = []
     for pref in prefs:
         for i in ids:
-            if pref in i and any(a in i.lower() for a in ABERTOS):
-                return i
-    return prefs[0] if not ids and any(a in prefs[0].lower() for a in ABERTOS) else None
+            if pref in i and any(a in i.lower() for a in ABERTOS) and i not in achados:
+                achados.append(i)
+    return achados
 
 
-def perguntar(prompt: str) -> tuple[str, str] | None:
-    """(texto, quem) da primeira professora que responder."""
-    for prov in disponiveis():
-        nome, var, url, _ = prov
-        modelo = _modelo(prov)
-        if not modelo:
-            continue
-        try:
-            r = httpx.post(f"{url}/chat/completions", timeout=120,
-                              headers={"Authorization": f"Bearer {os.getenv(var).strip()}"},
-                              json={"model": modelo, "messages": [{"role": "user", "content": prompt}],
-                                    "max_tokens": 900, "temperature": 0.3})
-        except httpx.HTTPError:
-            continue
-        if r.status_code == 429 or r.status_code >= 500:
-            _descanso[nome] = time.time() + 15 * 60
-            continue
-        if not r.is_success:
-            continue
-        try:
-            texto = r.json()["choices"][0]["message"]["content"] or ""
-        except (ValueError, KeyError, IndexError):
-            continue
-        if texto.strip():
-            return texto, f"{nome}/{modelo}"
+def _modelo(prov: tuple) -> str | None:
+    m = _modelos(prov)
+    return m[0] if m else None
+
+
+def perguntar(prompt: str, tentativas: int = 3, espera: float = 20) -> tuple[str, str] | None:
+    """(texto, quem) da primeira professora que responder. Grátis vive congestionado: tenta de novo."""
+    for tentativa in range(tentativas):
+        for prov in disponiveis():
+            nome, var, url, _ = prov
+            ocupados = 0
+            modelos = _modelos(prov)
+            for modelo in modelos:
+                try:
+                    r = httpx.post(f"{url}/chat/completions", timeout=180,
+                                   headers={"Authorization": f"Bearer {os.getenv(var).strip()}"},
+                                   json={"model": modelo, "messages": [{"role": "user", "content": prompt}],
+                                         "max_tokens": 900, "temperature": 0.3})
+                except httpx.HTTPError:
+                    continue
+                if r.status_code == 429 or r.status_code >= 500:
+                    ocupados += 1
+                    continue
+                if not r.is_success:
+                    continue
+                try:
+                    texto = r.json()["choices"][0]["message"]["content"] or ""
+                except (ValueError, KeyError, IndexError, TypeError):
+                    continue
+                if texto.strip():
+                    return texto, f"{nome}/{modelo}"
+            if modelos and ocupados == len(modelos) and tentativa == tentativas - 1:
+                _descanso[nome] = time.time() + 15 * 60  # todos no limite: descansa um pouco
+        if tentativa < tentativas - 1:
+            time.sleep(espera)
     return None
 
 

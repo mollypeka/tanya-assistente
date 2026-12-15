@@ -83,6 +83,7 @@ fun ChatTela() {
     val msgs by Chat.msgs.collectAsState()
     val online by Chat.online.collectAsState()
     val pensando by Chat.pensando.collectAsState()
+    val motivo by Chat.motivo.collectAsState()
     val prefs = TanyaApp.instance.prefs
     var voz by remember { mutableStateOf(prefs.chatVoz) }
     var texto by remember { mutableStateOf("") }
@@ -105,6 +106,7 @@ fun ChatTela() {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(cor))
                     Text("  $rotulo", color = CCinza, fontSize = 12.sp)
                 }
+                if (online == false && motivo.isNotBlank()) Text(motivo, color = CCinza, fontSize = 11.sp)
             }
             Text(if (voz) "voz ligada" else "só texto", color = if (voz) CDestaque else CCinza, fontSize = 13.sp,
                 modifier = Modifier.clip(RoundedCornerShape(14.dp)).border(1.dp, CBorda, RoundedCornerShape(14.dp))

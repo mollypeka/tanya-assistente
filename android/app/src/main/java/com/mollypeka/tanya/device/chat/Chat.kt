@@ -41,6 +41,9 @@ object Chat {
     /** null = verificando, true = Tanya do Termux, false = só o app */
     private val _online = MutableStateFlow<Boolean?>(null)
     val online: StateFlow<Boolean?> = _online
+    /** Por que não conectou (aparece embaixo do nome) */
+    private val _motivo = MutableStateFlow("")
+    val motivo: StateFlow<String> = _motivo
     private val _pensando = MutableStateFlow(false)
     val pensando: StateFlow<Boolean> = _pensando
     private var laco: Job? = null
@@ -119,6 +122,7 @@ object Chat {
                 try {
                     val r = http("/eventos?desde=$desde&espera=${if (primeiro) 0 else 25}", leitura = 35_000)
                     _online.value = true
+                    _motivo.value = ""
                     val ultimo = r.optLong("ultimo", 0)
                     if (ultimo < desde) desde = 0 // a Tanya reiniciou
                     val evs = r.optJSONArray("eventos") ?: JSONArray()
@@ -138,9 +142,12 @@ object Chat {
                     primeiro = false
                 } catch (e: IllegalStateException) {
                     _online.value = false
+                    _motivo.value = "o token do Termux é diferente: Ajustes > Copiar comando, cole no Termux e religue a Tanya"
                     delay(8000)
                 } catch (e: Exception) {
                     _online.value = false
+                    _motivo.value = if (e is ConnectException) "a Tanya não está ligada no Termux (digite tanya)"
+                        else "erro: ${e.javaClass.simpleName} ${e.message?.take(80) ?: ""}"
                     primeiro = true
                     delay(if (e is ConnectException) 4000 else 2000)
                 }

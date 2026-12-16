@@ -1,4 +1,4 @@
-# Backup diário da Tanya. Roda sozinho todo dia (Agendador de Tarefas do Windows).
+﻿# Backup diário da Tanya. Roda sozinho todo dia (Agendador de Tarefas do Windows).
 #
 #  1. Código  -> GitHub tanya-assistente (público; o .gitignore deixa de fora segredos e a mente)
 #  2. Mente   -> GitHub tanya-mente (privado)

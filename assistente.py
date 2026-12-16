@@ -35,6 +35,7 @@ import capacidades
 import mente
 import professoras
 import skills as gerenciar_skills
+import terminal
 import voz
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
@@ -732,6 +733,7 @@ INSTRUCOES_ACOES = """Você também AGE no computador. Escreva a marcação no f
 <ler>caminho ou nome do arquivo</ler>  ler um arquivo (PDF, texto, imagem) e aprender com ele (a pasta "Para ler" é a sua caixa de entrada)
 <ver>nome da imagem</ver>  olhar uma foto ou imagem (você enxerga)   <tela/>  olhar a tela do computador
 <comando>comando do terminal</comando>  rodar um comando ({terminal}). Você tem liberdade no computador: sua pasta de trabalho é a Oficina (lá você cria e apaga à vontade); para apagar ou mudar coisas dele, você pergunta antes
+<terminal>comando na sua língua</terminal>  o SEU terminal de segurança (Kali/Linux + Windows). Ex.: "varrer 127.0.0.1", "sub exemplo.com", "bug exemplo.com", "osint fulano@email.com", "shodan apache country:BR", "senha hashes.txt rockyou", "linux <comando cru no Kali>", "win <comando cru no Windows>". Diga "ferramentas" nela para ver tudo. Alvo de fora você só toca com autorização, e pergunta antes
 <instalar>pacote</instalar>  instalar um pacote do Python (pip) que você precise
 <atualizar/>  puxar a sua versão nova do GitHub e atualizar seus pacotes
 <instalarskill>link ou arquivo</instalarskill>  instalar uma skill (.md, .zip ou pasta do GitHub)
@@ -1630,6 +1632,8 @@ def executar_acao(tipo: str, valor: str) -> str:
         return capacidades.ver_tela(valor)
     if tipo == "comando":
         return resumir_para_fala(f"rodar o comando {valor}", capacidades.rodar_comando(valor, perguntar))
+    if tipo == "terminal":
+        return resumir_para_fala(f"usar o meu terminal: {valor}", terminal.falar(valor, perguntar))
     if tipo == "instalar":
         return capacidades.instalar_pacote(valor, perguntar)
     if tipo == "atualizar":

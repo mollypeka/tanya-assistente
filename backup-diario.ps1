@@ -6,11 +6,14 @@
 #       projeto/          a pasta inteira do projeto (sem o .venv, lixo do Python e segredos)
 #       cerebro-ollama/   o cérebro dela (modelos do Ollama: pesos, olhos e receitas)
 #       ouvido-whisper/   o ouvido (Whisper)
+#       wsl-kali/         o arsenal do terminal (Kali inteiro, compactado .tar.gz) — no máx. 1x por semana
+#       docker/           a lista das imagens do Docker (para repuxar quando precisar)
 #       antigos/DATA.zip  o que mudou ou foi apagado em cada dia, compactado (dá para voltar no tempo)
-#     Só copia o que mudou desde o último backup.
+#     Só copia o que mudou. O pesado (cérebro, Kali) vai compactado para caber mais.
 #
 # Rodar na mão:   powershell -ExecutionPolicy Bypass -File backup-diario.ps1
-# Restaurar:      copie de volta as pastas do Drive (cerebro-ollama -> %USERPROFILE%\.ollama\models)
+# Restaurar:      cérebro -> copie cerebro-ollama de volta para %USERPROFILE%\.ollama\models
+#                 arsenal -> wsl --import kali-linux <pasta> wsl-kali\kali-linux-arsenal.tar.gz
 # Outro destino:  variável TANYA_BACKUP_DESTINO (ex.: D:\Tanya-Backup)
 
 $ErrorActionPreference = "Continue"
@@ -99,6 +102,45 @@ Copiar $Modelos "cerebro-ollama" @()
 $Whisper = Join-Path $env:USERPROFILE ".cache\huggingface\hub"
 Get-ChildItem $Whisper -Directory -Filter "models--*whisper*" -ErrorAction SilentlyContinue | ForEach-Object {
     Copiar $_.FullName ("ouvido-whisper\" + $_.Name) @()
+}
+
+# 3b. O que é pesado de baixar, compactado (para não precisar baixar de novo):
+#     o arsenal do terminal (Kali no WSL). Exporta no máximo uma vez por semana.
+function Tem-Distro($nome) {
+    $saida = ((wsl -l -q 2>$null) -join "`n") -replace "`0", ""
+    return ($saida -split "`r?`n" | ForEach-Object { $_.Trim() }) -contains $nome
+}
+
+$Kali = if ($env:TANYA_KALI) { $env:TANYA_KALI } else { "kali-linux" }
+$AlvoKali = Join-Path $Destino "wsl-kali"
+$TarGz = Join-Path $AlvoKali "$Kali-arsenal.tar.gz"
+$recente = (Test-Path $TarGz) -and (((Get-Date) - (Get-Item $TarGz).LastWriteTime).TotalDays -lt 7)
+if ((Get-Command wsl -ErrorAction SilentlyContinue) -and (Tem-Distro $Kali) -and -not $recente) {
+    New-Item -ItemType Directory -Force $AlvoKali | Out-Null
+    $tmpTar = Join-Path $Pasta "$Kali.tar"
+    Anotar "Kali: exportando o arsenal do terminal (pode demorar alguns minutos)..."
+    wsl --export $Kali "$tmpTar" 2>&1 | Out-Null
+    if ((Test-Path $tmpTar) -and (Get-Item $tmpTar).Length -gt 0) {
+        try {
+            $ent = [IO.File]::OpenRead($tmpTar)
+            $sai = [IO.File]::Create($TarGz)
+            $gz = New-Object IO.Compression.GzipStream($sai, [IO.Compression.CompressionLevel]::Optimal)
+            $ent.CopyTo($gz); $gz.Dispose(); $sai.Dispose(); $ent.Dispose()
+            Anotar ("Kali no Drive: ok (" + [math]::Round((Get-Item $TarGz).Length / 1GB, 2) + " GB compactado)")
+        } catch { Anotar "Kali: falhou ao compactar: $_" }
+        Remove-Item $tmpTar -Force -ErrorAction SilentlyContinue
+    } else { Anotar "Kali: a exportação não gerou arquivo (o WSL estava em uso?)" }
+} elseif ($recente) { Anotar "Kali no Drive: já está atual (menos de 7 dias), pulei" }
+
+# Docker: a lista das imagens (os blobs são grandes e dá para baixar de novo; guardo o que você tem)
+if (Get-Command docker -ErrorAction SilentlyContinue) {
+    $dockerDir = Join-Path $Destino "docker"
+    New-Item -ItemType Directory -Force $dockerDir | Out-Null
+    $imgs = docker image ls --format "{{.Repository}}:{{.Tag}}  {{.Size}}" 2>$null
+    if ($imgs) {
+        $imgs | Set-Content -Path (Join-Path $dockerDir "imagens.txt") -Encoding utf8
+        Anotar "Docker: lista de imagens guardada (para repuxar quando precisar)"
+    }
 }
 
 # o histórico do dia vai compactado (sem estragar: zip comum) e fica 30 dias

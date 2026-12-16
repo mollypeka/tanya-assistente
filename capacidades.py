@@ -579,7 +579,7 @@ def juntar_acoes(direto: tuple[str, str] | None, do_cerebro: list) -> list:
 
 
 # ------------------------------ marcações de ação ------------------------------
-ACAO = re.compile(r"<(ler|ver|comando|instalar|melhorar|instalarskill)\b[^>]*>(.*?)</\1>"
+ACAO = re.compile(r"<(ler|ver|comando|terminal|instalar|melhorar|instalarskill)\b[^>]*>(.*?)</\1>"
                   r"|<(atualizar|tela)\s*/?>(?:</(?:atualizar|tela)>)?", re.S | re.I)
 DECISAO = re.compile(r"<decidi\b[^>]*>(.*?)</decidi>", re.S | re.I)
 
@@ -592,11 +592,11 @@ def separar_acoes(texto: str) -> tuple[str, list[tuple[str, str]]]:
     acoes = []
     for m in ACAO.finditer(texto):
         if m.group(1):
-            acoes.append((m.group(1).lower(), " ".join(m.group(2).split()) if m.group(1).lower() != "comando"
-                          else m.group(2).strip()))
+            acoes.append((m.group(1).lower(), m.group(2).strip() if m.group(1).lower() in ("comando", "terminal")
+                          else " ".join(m.group(2).split())))
         else:
             acoes.append((m.group(3).lower(), ""))
     texto = ACAO.sub("", texto)
     # ação aberta e nunca fechada: o resto é anotação, não é para falar
-    return re.sub(r"<(ler|ver|comando|instalar|melhorar|instalarskill|decidi)\b[^>]*>.*$", "", texto,
+    return re.sub(r"<(ler|ver|comando|terminal|instalar|melhorar|instalarskill|decidi)\b[^>]*>.*$", "", texto,
                   flags=re.S | re.I), acoes

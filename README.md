@@ -39,6 +39,7 @@ Variáveis:
 | Pesquisar na internet | sozinha, quando precisa de algo atual; offline ela avisa | `assistente.py` |
 | Ler arquivos e aprender | jogue PDF, .txt, .docx, .csv ou código na pasta `Para ler`, ou diga "lê o arquivo X". Fica em `Biblioteca/` do cofre | `capacidades.py` |
 | Mexer no PC | "roda o comando X". Liberdade (`TANYA_LIBERDADE`): `cuidado` (padrão) faz sozinha o que é seguro e o que fica na pasta `Oficina` dela, e pergunta antes de apagar ou mudar coisas suas, fechar programas, mexer em serviços, registro ou git; `total` não pergunta; `perguntar` pergunta tudo. Comandos que apagam disco ou mexem em segurança ela nunca roda. Tudo fica anotado em `Ações.md` | `capacidades.py` |
+| Terminal de segurança | a língua dela: `varrer <alvo>`, `sub <domínio>`, `bug <alvo>`, `osint <e-mail/nome>`, `shodan <busca>`, `senha <hashes>`, `linux <cmd>`, `win <cmd>`. Roda o arsenal (nmap, hashcat, Wireshark, Burp, sqlmap, OSINT, bughunter) no Kali (WSL2). Só em alvos autorizados | `terminal.py` |
 | Pacotes e atualização | "instala o pacote X", "se atualiza" (puxa o código novo e os pacotes) | `capacidades.py` |
 | Skills | "instala a skill <link>" (GitHub, .md, .zip) ou cria sozinha com `<skill>` | `skills.py` |
 | Aprender sozinha | estuda na Wikipédia e nas notícias algumas vezes por dia; guarda palavras, gostos e interesses | `aprender.py` |
@@ -49,6 +50,33 @@ Variáveis:
 
 Pelo terminal: `python assistente.py --ler arquivo.pdf`, `--skill <link>`, `--skills`, `--remover-skill X`,
 `--estudar tema`, `--melhorar "pedido"`, `--desfazer`, `--atualizar`, `--corrigir`.
+
+### O terminal de segurança dela (Kali no WSL2)
+
+A Tanya tem um terminal próprio, com uma língua curta que só ela fala, e uma ponte entre dois mundos: o
+Windows roda um Linux de verdade por baixo (WSL2 + Kali), então o arsenal roda nativo, sem recompilar nada.
+Ela decide sozinha se o comando é do lado Linux (Kali) ou do Windows.
+
+- **Arsenal (no Kali):** nmap, hashcat, tshark/Wireshark, Burp Suite, sqlmap, nikto, whatweb, wpscan, amass,
+  theHarvester, recon-ng, spiderfoot, ffuf, gobuster, e o bughunter (subfinder, httpx, nuclei, katana,
+  feroxbuster, dalfox). OSINT e Shodan inclusos. No Windows: Burp Suite e Wireshark.
+- **A língua dela:** `varrer <alvo>` (nmap), `portas`, `web`, `sub` (subdomínios), `dir`, `nuclei`, `sqli`,
+  `bug <domínio>` (a corrente do bughunter), `osint <e-mail/domínio/usuário>`, `shodan <busca>`,
+  `senha <hashes> <wordlist>` (hashcat), `rede` (tshark), `linux <cmd cru>`, `win <cmd cru>`. Diga
+  `ferramentas` para ver tudo. Na mão: `python terminal.py "varrer 127.0.0.1"`.
+- **Instalar o ambiente:** `wsl --install -d kali-linux` e depois rodar `pentest/provisao-kali.sh` dentro do
+  Kali (como root). A Shodan precisa da chave uma vez: `python terminal.py "linux shodan init <chave>"`.
+- **Segurança:** são ferramentas de teste ofensivo. Só use em alvos seus ou com autorização por escrito.
+  A Tanya pergunta antes de mirar um alvo de fora (a não ser com `TANYA_LIBERDADE=total`), nunca roda os
+  comandos da lista PERIGOSOS, e anota tudo em `Ações.md`. `TANYA_KALI` muda o nome da distro do WSL.
+
+### Backup diário
+
+`backup-diario.ps1` (tarefa agendada, todo dia às 22h) manda o código para o GitHub, a mente para o repositório
+privado e **tudo** para o Google Drive, pela pasta `Tanya-Backup`: o projeto, o cérebro (modelos do Ollama), o
+ouvido (Whisper), o arsenal do terminal (o Kali inteiro, compactado em `.tar.gz`, no máximo uma vez por semana)
+e a lista das imagens do Docker. Assim o que é pesado de baixar não precisa ser baixado de novo. O histórico do
+que mudou em cada dia fica 30 dias em `antigos/`.
 
 Professoras: cada uma entra se a chave existir (`CEREBRAS_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`,
 `NVIDIA_API_KEY`, `CHUTES_API_KEY`, `SILICONFLOW_API_KEY`, `MODELSCOPE_API_KEY`, `ZAI_API_KEY`, `LLM7_API_KEY`,

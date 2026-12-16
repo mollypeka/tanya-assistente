@@ -211,3 +211,71 @@ def test_no_openrouter_professora_nunca_e_modelo_pago(monkeypatch):
     assert professoras._modelo(prov) == "z-ai/glm-5.3:free"
     monkeypatch.setattr(professoras.httpx, "get", lambda *a, **k: R(["deepseek/deepseek-v4", "qwen/qwen3-max"]))
     assert professoras._modelo(prov) is None
+
+
+def _imagem_com_texto(caminho, texto="Conta de luz: R$ 187,40"):
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (400, 120), "white")
+    ImageDraw.Draw(img).text((10, 50), texto, fill="black")
+    img.save(caminho)
+    return img
+
+
+def test_ela_olha_imagem_e_guarda_o_que_viu(cofre):
+    capacidades.CAIXA.mkdir(exist_ok=True)
+    _imagem_com_texto(capacidades.CAIXA / "conta.png")
+    vistos = []
+
+    def olhos(pedido, imagens):
+        vistos.append(imagens)
+        return "Uma conta de luz. Texto: Conta de luz: R$ 187,40"
+
+    capacidades._ver = olhos
+    try:
+        resposta = capacidades.ver_imagem("conta ponto png")
+    finally:
+        capacidades._ver = None
+    assert resposta.startswith("Olhei a imagem conta.png")
+    assert len(vistos) == 1 and len(vistos[0][0]) > 100  # mandou a imagem de verdade em base64
+    assert "R$ 187,40" in (cofre / "Biblioteca" / "conta.md").read_text(encoding="utf-8")
+    assert (capacidades.CAIXA / "Lidos" / "conta.png").exists()
+
+
+def test_pdf_escaneado_e_lido_com_os_olhos(cofre, tmp_path):
+    pdf = tmp_path / "contrato.pdf"
+    _imagem_com_texto(tmp_path / "p.png", "Contrato de aluguel").save(pdf)  # PDF só com a foto da página
+    capacidades._ver = lambda pedido, imagens: "Contrato de aluguel, valor R$ 1.200" if "página 1" in pedido else ""
+    try:
+        texto = capacidades.extrair_texto(pdf)
+    finally:
+        capacidades._ver = None
+    assert "## Página 1" in texto and "R$ 1.200" in texto
+
+
+def test_sem_olhos_ela_avisa():
+    capacidades._ver = None
+    with pytest.raises(ValueError, match="olhos"):
+        from PIL import Image
+
+        capacidades.descrever_imagem(Image.new("RGB", (5, 5)))
+
+
+def test_pedidos_de_olhar():
+    d = capacidades.pedido_direto
+    assert d("Tanya, olha a foto conta.png e me diz quanto deu") == ("ver", "conta.png")
+    assert d("o que tem na minha tela?")[0] == "tela"
+    assert d("olha minha tela aí")[0] == "tela"
+    assert capacidades.separar_acoes("Vou ver. <tela/>")[1] == [("tela", "")]
+    assert capacidades.separar_acoes("Deixa eu ver <ver>foto.jpg</ver>")[1] == [("ver", "foto.jpg")]
+
+
+def test_imagem_ja_lida_nao_e_lida_de_novo_e_resumo_corta_na_frase(cofre):
+    lidos = capacidades.CAIXA / "Lidos"
+    lidos.mkdir(parents=True)
+    _imagem_com_texto(lidos / "conta.png")
+    (cofre / "Biblioteca").mkdir()
+    (cofre / "Biblioteca" / "conta.md").write_text("já vi", encoding="utf-8")
+    assert capacidades._achar("conta ponto png") == lidos / "conta.png"
+    assert capacidades.ver_imagem("conta.png") == ""
+    assert capacidades._frase_inteira("Primeira frase aqui. " + "x " * 200) == "Primeira frase aqui."

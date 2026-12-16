@@ -86,6 +86,8 @@ DORA_PASTA = PASTA / "dora"
 # TANYA_NUVEM=1 volta para as IAs da nuvem (Gemini, OpenRouter, Claude) e as vozes online.
 LOCAL_URL = os.getenv("TANYA_LOCAL_URL", "http://127.0.0.1:11434").strip().rstrip("/")
 LOCAL_MODELO = os.getenv("TANYA_MODELO", "tanya").strip()
+# memória de trabalho em tokens: as instruções dela já usam ~3.500; 12 mil cabem na placa de 8 GB
+LOCAL_CONTEXTO = int(os.getenv("TANYA_CONTEXTO", "12288") or 12288)
 
 
 def so_local() -> bool:
@@ -635,6 +637,30 @@ def pedir_compat(mensagens: list) -> str:
     raise FalhaCerebro(erro)
 
 
+def caber_no_contexto(mensagens: list, limite: int | None = None) -> list:
+    """Garante que tudo cabe na memória de trabalho do cérebro (senão o Ollama recusa com erro 400).
+    Primeiro esquece as falas mais antigas; depois corta o começo do último pedido (notas e trechos)."""
+    limite = limite or LOCAL_CONTEXTO
+    folga = 1500  # espaço para ela responder
+    tokens = lambda ms: sum(len(m.get("content") or "") for m in ms) / 3 + 800 * sum(len(m.get("images") or []) for m in ms)
+    ms = list(mensagens)
+    while tokens(ms) > limite - folga and len(ms) > 2:
+        i = 1 if ms[0].get("role") == "system" else 0
+        if i >= len(ms) - 1:
+            break
+        ms.pop(i)  # a fala mais antiga
+    excesso = tokens(ms) - (limite - folga)
+    if excesso > 0:
+        ultima = dict(ms[-1])
+        texto = ultima.get("content") or ""
+        corte = int(excesso * 3) + 100
+        ultima["content"] = "(...)" + texto[corte:] if corte < len(texto) else texto[-2000:]
+        ms[-1] = ultima
+    if len(ms) != len(mensagens) or excesso > 0:
+        print(f"  [cérebro próprio] conversa longa: resumi para caber ({limite} tokens)")
+    return ms
+
+
 def pedir_local(mensagens: list, enviar=None) -> str:
     """Pergunta ao cérebro próprio (Ollama). Só aceita endereço deste aparelho ou https."""
     import urllib.parse
@@ -645,8 +671,11 @@ def pedir_local(mensagens: list, enviar=None) -> str:
     local = partes.hostname in ("127.0.0.1", "localhost", "::1")
     if partes.scheme != "https" and not (partes.scheme == "http" and local):
         raise FalhaCerebro("TANYA_LOCAL_URL precisa ser deste computador (ou https).")
+    mensagens = caber_no_contexto(mensagens)
     corpo = {"model": LOCAL_MODELO, "messages": mensagens, "stream": False,
-             "think": False}  # sem o raciocínio escondido: responde mais rápido, bom para voz
+             "think": False,  # sem o raciocínio escondido: responde mais rápido, bom para voz
+             # memória de trabalho: o Ollama abre só 4096 tokens, pouco para as instruções, notas e arquivos dela
+             "options": {"num_ctx": LOCAL_CONTEXTO}}
     try:
         r = (enviar or httpx.post)(f"{LOCAL_URL}/api/chat", json=corpo, timeout=300)
     except httpx.HTTPError as e:
@@ -700,7 +729,8 @@ Você pode ter opiniões, gostos e humor próprios e mudar de ideia com o tempo,
 mas nunca mude os seus limites de conduta."""
 
 INSTRUCOES_ACOES = """Você também AGE no computador. Escreva a marcação no fim da resposta e diga em voz o que vai fazer:
-<ler>caminho ou nome do arquivo</ler>  ler um arquivo e aprender com ele (a pasta "Para ler" é a sua caixa de entrada)
+<ler>caminho ou nome do arquivo</ler>  ler um arquivo (PDF, texto, imagem) e aprender com ele (a pasta "Para ler" é a sua caixa de entrada)
+<ver>nome da imagem</ver>  olhar uma foto ou imagem (você enxerga)   <tela/>  olhar a tela do computador
 <comando>comando do terminal</comando>  rodar um comando ({terminal}); o Comandante confirma antes
 <instalar>pacote</instalar>  instalar um pacote do Python (pip) que você precise
 <atualizar/>  puxar a sua versão nova do GitHub e atualizar seus pacotes
@@ -1594,6 +1624,10 @@ def melhorar_a_si_mesma(pedido: str) -> str:
 def executar_acao(tipo: str, valor: str) -> str:
     if tipo == "ler":
         return capacidades.ler_arquivo(valor)
+    if tipo == "ver":
+        return capacidades.ver_imagem(valor)
+    if tipo == "tela":
+        return capacidades.ver_tela(valor)
     if tipo == "comando":
         return resumir_para_fala(f"rodar o comando {valor}", capacidades.rodar_comando(valor, perguntar))
     if tipo == "instalar":
@@ -1625,6 +1659,12 @@ def ligar_capacidades() -> None:
     aprendizado._pesquisar = pesquisar_web if internet_ligada() else None
     aprendizado._ao_mudar = lambda t: capacidades.recado(f"Mudei um jeito meu: {t}")
     capacidades.configurar(COFRE, pensar_sozinha, guardar_no_cerebro, montar_sistema)
+    capacidades._ver = ver_com_os_olhos if so_local() else None
+
+
+def ver_com_os_olhos(pedido: str, imagens: list[str]) -> str:
+    """Os olhos dela: o mesmo cérebro próprio (o modelo tanya tem visão), sem IA de fora."""
+    return pedir_local([{"role": "user", "content": pedido, "images": imagens}])
 
 
 def comandos_de_linha() -> bool:

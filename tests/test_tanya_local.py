@@ -178,3 +178,29 @@ def test_ouvido_ignora_frase_inventada_no_silencio(monkeypatch):
     assert assistente.transcrever_local(b"\x00\x00" * 1600) == "Tanya, que horas são?"
     monkeypatch.setattr(assistente, "carregar_whisper", lambda: Whisper("Legendas pela comunidade Amara.org"))
     assert assistente.transcrever_local(b"\x00\x00" * 1600) == ""
+
+
+def test_conversa_longa_e_resumida_para_caber_no_cerebro():
+    sistema = {"role": "system", "content": "instrucoes " * 300}
+    antigas = [{"role": "user" if i % 2 == 0 else "assistant", "content": "fala antiga " * 300} for i in range(20)]
+    pedido = {"role": "user", "content": "notas " * 3000 + "PERGUNTA FINAL"}
+    ms = assistente.caber_no_contexto([sistema] + antigas + [pedido], limite=4096)
+    assert ms[0] is sistema and ms[-1]["content"].endswith("PERGUNTA FINAL")
+    assert sum(len(m["content"]) for m in ms) / 3 <= 4096 - 1500 + 50
+
+
+def test_pedido_ao_ollama_abre_memoria_maior(monkeypatch):
+    enviado = {}
+
+    def enviar(url, json, timeout):
+        enviado.update(json)
+
+        class R:
+            status_code = 200
+
+            def json(self):
+                return {"message": {"content": "oi"}}
+        return R()
+
+    assistente.pedir_local([{"role": "user", "content": "oi"}], enviar=enviar)
+    assert enviado["options"]["num_ctx"] >= 8192

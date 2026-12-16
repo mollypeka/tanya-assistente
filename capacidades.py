@@ -152,12 +152,105 @@ def decidir(texto: str) -> None:
 
 
 # ------------------------------ ler arquivos ------------------------------
+# ------------------------------ olhos: imagens, PDFs escaneados e a tela ------------------------------
+IMAGENS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic"}
+PAGINAS_COM_OLHOS = int(os.getenv("TANYA_PDF_PAGINAS_IMAGEM", "15") or 15)  # páginas escaneadas que ela lê com os olhos
+_ver = None  # ver(pedido, [imagens em base64]) -> texto  (o cérebro dela com visão)
+
+PEDIDO_DESCREVER = """Olhe esta imagem com atenção e descreva em português do Brasil, sem inventar nada:
+1. O que aparece (pessoas, objetos, lugar, cores, o que está acontecendo).
+2. TODO o texto que estiver escrito nela, transcrito exatamente como está.
+3. Se for documento, tabela, gráfico, print de tela ou foto de algo, diga o que é e os dados importantes.
+Sem introdução e sem oferecer ajuda no fim."""
+
+PEDIDO_TRANSCREVER = """Esta é a página {n} de um documento escaneado. Transcreva TODO o texto dela, exatamente
+como está, mantendo a ordem dos parágrafos e das tabelas. Se tiver figura, descreva em uma linha entre [colchetes].
+Só a transcrição, sem comentários."""
+
+
+def imagem_base64(origem, lado_max: int = 1600) -> str:
+    """Arquivo ou imagem do Pillow -> PNG/JPEG em base64, diminuído para o cérebro não engasgar."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    img = origem if hasattr(origem, "save") else Image.open(origem)
+    if getattr(img, "n_frames", 1) > 1:
+        img.seek(0)  # GIF animado: o primeiro quadro
+    img = img.convert("RGB")
+    img.thumbnail((lado_max, lado_max))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=90)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def descrever_imagem(origem, pedido: str = PEDIDO_DESCREVER) -> str:
+    if not _ver:
+        raise ValueError("meus olhos só funcionam com o meu cérebro próprio ligado")
+    texto = (_ver(pedido, [imagem_base64(origem)]) or "").strip()
+    if not texto:
+        raise ValueError("olhei, mas não consegui entender a imagem")
+    return texto
+
+
+def _pdf_texto(arq: Path) -> str:
+    """Texto de cada página; página sem texto (escaneada) ela lê com os olhos."""
+    from pypdf import PdfReader
+
+    paginas, com_olhos = [], 0
+    for n, pagina in enumerate(PdfReader(str(arq)).pages, 1):
+        texto = (pagina.extract_text() or "").strip()
+        if len(texto) < 40 and _ver and com_olhos < PAGINAS_COM_OLHOS:
+            try:
+                figuras = [f.image for f in pagina.images]
+            except Exception:
+                figuras = []
+            if figuras:
+                maior = max(figuras, key=lambda f: f.size[0] * f.size[1])
+                print(f"  [olhos] lendo a página {n} de {arq.name} (escaneada)")
+                try:
+                    texto = descrever_imagem(maior, PEDIDO_TRANSCREVER.format(n=n))
+                    com_olhos += 1
+                except Exception as e:
+                    texto = f"[página {n}: não consegui ler a imagem: {e}]"
+        if texto:
+            paginas.append(f"## Página {n}\n\n{texto}")
+    return "\n\n".join(paginas)
+
+
+def ver_imagem(caminho: str, pergunta: str = "") -> str:
+    """Olha uma imagem, guarda o que viu na Biblioteca e responde do jeito dela."""
+    arq = _achar(caminho)
+    if not arq or arq.suffix.lower() not in IMAGENS:
+        return f"Não achei a imagem {caminho}. Coloca ela na pasta \"Para ler\" que eu olho."
+    return ler_arquivo(arq, pergunta=pergunta)
+
+
+def ver_tela(pergunta: str = "") -> str:
+    """Tira um print da tela e diz o que tem nela (o print não é guardado)."""
+    try:
+        from PIL import ImageGrab
+
+        print("  [olhos] olhando a tela")
+        visto = descrever_imagem(ImageGrab.grab())
+    except Exception as e:
+        return f"Não consegui ver a tela: {e}"
+    if not _pensar:
+        return visto
+    resposta = _pensar(_sistema(), f"Você olhou a tela do computador do Comandante e viu isto:\n{visto[:4000]}\n\n"
+                                   f"Ele perguntou: {pergunta or 'o que tem na tela?'}\n"
+                                   "Responda em 1 a 3 frases, do seu jeito, sem markdown.")
+    return re.sub(r"<[^>]+>", "", _guardar(resposta) if (_guardar and resposta) else (resposta or visto)).strip()
+
+
 def extrair_texto(arq: Path) -> str:
     ext = arq.suffix.lower()
     if ext == ".pdf":
-        from pypdf import PdfReader
-
-        return "\n\n".join((p.extract_text() or "") for p in PdfReader(str(arq)).pages)
+        return _pdf_texto(arq)
+    if ext in IMAGENS:
+        print(f"  [olhos] olhando {arq.name}")
+        return "[Imagem] " + descrever_imagem(arq)
     if ext in (".docx", ".odt", ".pptx", ".xlsx"):
         with zipfile.ZipFile(arq) as z:
             nomes = [n for n in z.namelist() if n.endswith(".xml") and
@@ -178,17 +271,26 @@ def extrair_texto(arq: Path) -> str:
 def _achar(caminho: str) -> Path | None:
     caminho = caminho.strip().strip('"').strip("'")
     p = Path(caminho).expanduser()
-    for c in (p, CAIXA / caminho, Path.home() / "Downloads" / caminho, Path.home() / "Documents" / caminho,
-              Path.home() / "storage" / "shared" / "Download" / caminho):
+    for c in (p, CAIXA / caminho, CAIXA / "Lidos" / caminho, Path.home() / "Downloads" / caminho,
+              Path.home() / "Documents" / caminho, Path.home() / "storage" / "shared" / "Download" / caminho):
         if c.is_file():
             return c
     # falado: "lista de compras ponto txt" -> lista-de-compras.txt (procura na caixa pelo nome parecido)
     alvo = _so_letras(re.sub(r"\bponto\s+(\w+)$", r".\1", caminho))
-    if alvo and CAIXA.exists():
-        for a in sorted(CAIXA.iterdir()):
-            if a.is_file() and a.name != "Leia-me.txt" and alvo in (_so_letras(a.name), _so_letras(a.stem)):
-                return a
+    for pasta in (CAIXA, CAIXA / "Lidos"):
+        if alvo and pasta.exists():
+            for a in sorted(pasta.iterdir()):
+                if a.is_file() and a.name != "Leia-me.txt" and alvo in (_so_letras(a.name), _so_letras(a.stem)):
+                    return a
     return None
+
+
+def _frase_inteira(texto: str, limite: int = 300) -> str:
+    """Corta no fim de uma frase, não no meio da palavra."""
+    if len(texto) <= limite:
+        return texto
+    corte = max(texto.rfind(s, 0, limite) for s in (". ", "! ", "? "))
+    return texto[:corte + 1] if corte > 0 else texto[:limite].rsplit(" ", 1)[0] + "..."
 
 
 def _so_letras(s: str) -> str:
@@ -210,17 +312,20 @@ Depois guarde o que vale a pena com as marcações:
 Não invente nada que não está no texto."""
 
 
-def ler_arquivo(caminho: str | Path, mover: bool = True) -> str:
-    """Lê, guarda na Biblioteca do cofre, estuda alguns pedaços e conta o que achou."""
+def ler_arquivo(caminho: str | Path, mover: bool = True, pergunta: str = "") -> str:
+    """Lê (ou olha, se for imagem), guarda na Biblioteca do cofre, estuda alguns pedaços e conta o que achou."""
     arq = Path(caminho) if isinstance(caminho, Path) else _achar(caminho)
     if not arq or not arq.is_file():
         return f"Não achei o arquivo {caminho}. Coloca ele na pasta \"Para ler\" que eu acho."
+    ja_lido = COFRE / "Biblioteca" / f"{re.sub(r'[\\/:*?\"<>|#^\[\]]', '', arq.stem)[:60] or 'arquivo'}.md"
+    if CAIXA / "Lidos" in arq.parents and ja_lido.exists() and not pergunta:
+        return ""  # já leu e guardou: não precisa ler (nem falar) de novo
     try:
         texto = extrair_texto(arq).strip()
     except Exception as e:
         return f"Não consegui abrir {arq.name}: {e}"
     if not texto:
-        return f"O arquivo {arq.name} está vazio (ou é só imagem, que eu ainda não leio)."
+        return f"O arquivo {arq.name} está vazio (ou é só imagem e meus olhos estão desligados)."
     titulo = re.sub(r'[\\/:*?"<>|#^\[\]]', "", arq.stem)[:60] or "arquivo"
     destino = COFRE / "Biblioteca" / f"{titulo}.md"
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -244,9 +349,17 @@ def ler_arquivo(caminho: str | Path, mover: bool = True) -> str:
         lidos = CAIXA / "Lidos"
         lidos.mkdir(exist_ok=True)
         shutil.move(str(arq), str(lidos / arq.name))
-    resumo = comentarios[0][:300] if comentarios else "guardei inteiro na minha Biblioteca."
-    recado(f"Li o arquivo {arq.name}: {resumo}")
-    return f"Li {arq.name}. {resumo}"
+    resumo = _frase_inteira(comentarios[0].replace(arq.name, "").strip()) if comentarios else "guardei inteiro na minha Biblioteca."
+    verbo = "Olhei a imagem" if arq.suffix.lower() in IMAGENS else "Li o arquivo"
+    recado(f"{verbo} {arq.name}: {resumo}")
+    if pergunta and _pensar:  # ele perguntou algo específico sobre o arquivo
+        resposta = _pensar(_sistema(), f"{verbo} {arq.name}. O conteúdo:\n{texto[:5000]}\n\n"
+                                       f"O Comandante perguntou: {pergunta}\n"
+                                       "Responda em 1 a 3 frases, do seu jeito, sem markdown e sem inventar.")
+        if resposta:
+            limpo = _guardar(resposta) if _guardar else resposta
+            return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", limpo)).strip()
+    return f"{verbo if verbo.startswith('Olhei') else 'Li'} {arq.name}. {resumo}"
 
 
 def _pedacos(texto: str, tamanho: int) -> list[str]:
@@ -366,6 +479,10 @@ def atualizar() -> str:
 _FIM_PEDIDO = (r"(?:\s+e\s+(?:me\s+)?(?:diz|diga|fala|fale|conta|conte|mostra|mostre|ve|vê|veja)\b.*)?"
                r"(?:,?\s+(?:pra\s+mim|para\s+mim|por\s+favor|a[ií]|agora|rapidinho))*[\s.,!?]*$")
 DIRETOS = [
+    ("tela", re.compile(r"\b(?:olha|olhe|v[eê]|veja|l[eê]|analisa|analise)\s+(?:a\s+|na\s+|o\s+que\s+tem\s+na\s+)?"
+                        r"(?:minha\s+|a\s+)?tela\b|o\s+que\s+(?:tem|t[aá]|aparece)\s+na\s+(?:minha\s+)?tela", re.I)),
+    ("ver", re.compile(r"\b(?:olha|olhe|v[eê]|veja|analisa|analise|descreve|descreva|l[eê])\s+(?:a\s+|essa\s+|esta\s+)?"
+                       r"(?:imagem|foto|figura|print|screenshot)\s+(?:do\s+arquivo\s+)?[\"']?(.+?)[\"']?" + _FIM_PEDIDO, re.I)),
     ("comando", re.compile(r"\b(?:roda|rode|rodar|executa|execute|executar)\s+(?:o\s+|esse\s+|este\s+)?comando\s*:?\s*"
                            r"[`\"']?(.+?)[`\"']?" + _FIM_PEDIDO, re.I)),
     ("ler", re.compile(r"\b(?:l[eê]|ler|leia|estuda|estude)\s+(?:o\s+|esse\s+|este\s+)?(?:arquivo|documento|pdf|livro)\s+"
@@ -376,13 +493,16 @@ DIRETOS = [
                              r"puxa\s+(?:a\s+)?(?:sua\s+)?vers[aã]o\s+nova)\b", re.I)),
 ]
 DESCRICAO = {"comando": "rodar o comando {v}", "ler": "ler o arquivo {v}", "instalar": "instalar o pacote {v}",
-             "instalarskill": "instalar a skill {v}", "atualizar": "puxar sua versão nova"}
+             "instalarskill": "instalar a skill {v}", "atualizar": "puxar sua versão nova",
+             "ver": "olhar a imagem {v}", "tela": "olhar a tela do computador"}
 
 
 def pedido_direto(fala: str) -> tuple[str, str] | None:
     for tipo, rx in DIRETOS:
         m = rx.search(fala)
         if m:
+            if tipo == "tela":  # a pergunta inteira vai junto ("o que tem de errado nesse erro da tela?")
+                return tipo, fala.strip()
             return tipo, (m.group(1).strip() if m.groups() else "")
     return None
 
@@ -395,8 +515,8 @@ def juntar_acoes(direto: tuple[str, str] | None, do_cerebro: list) -> list:
 
 
 # ------------------------------ marcações de ação ------------------------------
-ACAO = re.compile(r"<(ler|comando|instalar|melhorar|instalarskill)\b[^>]*>(.*?)</\1>|<atualizar\s*/?>(?:</atualizar>)?",
-                  re.S | re.I)
+ACAO = re.compile(r"<(ler|ver|comando|instalar|melhorar|instalarskill)\b[^>]*>(.*?)</\1>"
+                  r"|<(atualizar|tela)\s*/?>(?:</(?:atualizar|tela)>)?", re.S | re.I)
 DECISAO = re.compile(r"<decidi\b[^>]*>(.*?)</decidi>", re.S | re.I)
 
 
@@ -411,7 +531,8 @@ def separar_acoes(texto: str) -> tuple[str, list[tuple[str, str]]]:
             acoes.append((m.group(1).lower(), " ".join(m.group(2).split()) if m.group(1).lower() != "comando"
                           else m.group(2).strip()))
         else:
-            acoes.append(("atualizar", ""))
+            acoes.append((m.group(3).lower(), ""))
     texto = ACAO.sub("", texto)
     # ação aberta e nunca fechada: o resto é anotação, não é para falar
-    return re.sub(r"<(ler|comando|instalar|melhorar|instalarskill|decidi)\b[^>]*>.*$", "", texto, flags=re.S | re.I), acoes
+    return re.sub(r"<(ler|ver|comando|instalar|melhorar|instalarskill|decidi)\b[^>]*>.*$", "", texto,
+                  flags=re.S | re.I), acoes

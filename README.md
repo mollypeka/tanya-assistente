@@ -38,7 +38,7 @@ Variáveis:
 | --- | --- | --- |
 | Pesquisar na internet | sozinha, quando precisa de algo atual; offline ela avisa | `assistente.py` |
 | Ler arquivos e aprender | jogue PDF, .txt, .docx, .csv ou código na pasta `Para ler`, ou diga "lê o arquivo X". Fica em `Biblioteca/` do cofre | `capacidades.py` |
-| Rodar comandos | "roda o comando X": ela pergunta antes. Comandos que apagam disco ou mexem em segurança ela nunca roda | `capacidades.py` |
+| Mexer no PC | "roda o comando X". Liberdade (`TANYA_LIBERDADE`): `cuidado` (padrão) faz sozinha o que é seguro e o que fica na pasta `Oficina` dela, e pergunta antes de apagar ou mudar coisas suas, fechar programas, mexer em serviços, registro ou git; `total` não pergunta; `perguntar` pergunta tudo. Comandos que apagam disco ou mexem em segurança ela nunca roda. Tudo fica anotado em `Ações.md` | `capacidades.py` |
 | Pacotes e atualização | "instala o pacote X", "se atualiza" (puxa o código novo e os pacotes) | `capacidades.py` |
 | Skills | "instala a skill <link>" (GitHub, .md, .zip) ou cria sozinha com `<skill>` | `skills.py` |
 | Aprender sozinha | estuda na Wikipédia e nas notícias algumas vezes por dia; guarda palavras, gostos e interesses | `aprender.py` |

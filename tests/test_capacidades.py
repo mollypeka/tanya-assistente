@@ -32,14 +32,17 @@ def test_comando_perigoso_nunca_roda_nem_com_sim():
     assert not capacidades.perigoso("ollama list")
 
 
-def test_comando_so_roda_com_o_sim_do_comandante():
+def test_comando_no_modo_perguntar_so_roda_com_o_sim(cofre, monkeypatch, tmp_path):
+    monkeypatch.setenv("TANYA_LIBERDADE", "perguntar")
+    monkeypatch.setattr(capacidades, "OFICINA", tmp_path / "Oficina")
     perguntas = []
     assert capacidades.rodar_comando("echo oi", lambda t: perguntas.append(t) or False) == "Tá, não rodei."
     assert "echo oi" in perguntas[0]
     assert "oi" in capacidades.rodar_comando("echo oi", lambda t: True)
 
 
-def test_pacote_com_nome_estranho_e_recusado():
+def test_pacote_com_nome_estranho_e_recusado(monkeypatch):
+    monkeypatch.setenv("TANYA_LIBERDADE", "perguntar")
     assert "estranho" in capacidades.instalar_pacote("--index-url http://mal.com x", lambda t: True)
     assert capacidades.instalar_pacote("pypdf", lambda t: False) == "Tá, não instalei."
 
@@ -279,3 +282,31 @@ def test_imagem_ja_lida_nao_e_lida_de_novo_e_resumo_corta_na_frase(cofre):
     assert capacidades._achar("conta ponto png") == lidos / "conta.png"
     assert capacidades.ver_imagem("conta.png") == ""
     assert capacidades._frase_inteira("Primeira frase aqui. " + "x " * 200) == "Primeira frase aqui."
+
+
+def test_liberdade_com_cuidado(cofre, monkeypatch, tmp_path):
+    monkeypatch.delenv("TANYA_LIBERDADE", raising=False)
+    oficina = tmp_path / "Oficina"
+    monkeypatch.setattr(capacidades, "OFICINA", oficina)
+    nao_pergunta = lambda t: pytest.fail(f"perguntou sem precisar: {t}")
+    # coisas seguras: roda sozinha, e anota em Ações.md
+    assert "oi" in capacidades.rodar_comando("echo oi", nao_pergunta)
+    assert "rodei `echo oi`" in (cofre / "Ações.md").read_text(encoding="utf-8")
+    # mexer na própria Oficina: livre
+    capacidades.rodar_comando("New-Item -ItemType File teste.txt", nao_pergunta)
+    assert (oficina / "teste.txt").exists()
+    assert not capacidades.precisa_perguntar(f"Remove-Item {oficina / 'teste.txt'}")
+    # apagar ou mudar coisas dele: pergunta
+    for c in ["Remove-Item C:\\Users\\Fabio\\Documents\\nota.txt", "del ..\\assistente.py", "Move-Item ~\\foto.jpg x",
+              "Set-Content $env:USERPROFILE\\a.txt oi", "Stop-Process -Name chrome", "git push", "echo oi > C:\\x.txt"]:
+        assert capacidades.precisa_perguntar(c), c
+    for c in ["Get-ChildItem C:\\Users", "ollama list", "ipconfig", "Get-Process", "start https://g1.globo.com",
+              "python --version", "Get-Content C:\\Windows\\win.ini"]:
+        assert not capacidades.precisa_perguntar(c), c
+
+
+def test_liberdade_total_ainda_bloqueia_os_proibidos(cofre, monkeypatch):
+    monkeypatch.setenv("TANYA_LIBERDADE", "total")
+    assert not capacidades.precisa_perguntar("Remove-Item C:\\Users\\Fabio\\nota.txt")
+    assert "não rodo" in capacidades.rodar_comando("format C:", lambda t: True)
+    assert "RECUSEI" in (cofre / "Ações.md").read_text(encoding="utf-8")

@@ -21,7 +21,7 @@ from pathlib import Path
 PASTA = Path(__file__).resolve().parent
 VERSOES = PASTA / ".versoes"
 # palavras das travas de segurança: uma mudança não pode fazer elas sumirem
-TRAVAS = ["PERIGOSOS", "perigoso(", "perguntar(", "so_local", "TANYA_NUVEM", "TRAVAS", "ABERTOS", "Nenhuma IA de fora", "nenhuma IA responde"]
+TRAVAS = ["PERIGOSOS", "SISTEMA", "ARRISCADOS", "precisa_perguntar", "registrar_acao", "perigoso(", "perguntar(", "so_local", "TANYA_NUVEM", "TRAVAS", "ABERTOS", "Nenhuma IA de fora", "nenhuma IA responde"]
 MAX_CODIGO = 16000
 
 PEDIDO_ESCOLHER = """Você vai melhorar o seu próprio código (você é a Tanya, um programa Python).

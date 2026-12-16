@@ -412,18 +412,80 @@ def _ambiente() -> dict:
     return env
 
 
+# ------------------------------ liberdade ------------------------------
+# TANYA_LIBERDADE:  cuidado (padrão) = faz sozinha o que é seguro, pergunta antes de apagar ou mudar coisas suas
+#                   total            = não pergunta nada (os PERIGOSOS continuam proibidos)
+#                   perguntar        = pergunta antes de tudo
+OFICINA = PASTA / "Oficina"  # a pasta de trabalho dela: aqui ela cria, apaga e mexe à vontade
+
+# comandos que mudam ou apagam ARQUIVOS: dentro da Oficina ela faz sozinha; fora, pergunta antes
+ARRISCADOS = [
+    r"\b(del|erase|rm|rmdir|rd|remove-item|ri|move|mv|move-item|mi|ren|rename|rename-item|rni)\b",
+    r"\b(copy-item|cpi|copy|cp|xcopy|robocopy)\b.*(-force|/y|/mir|/purge)", r"\b(set-content|sc|out-file|add-content|clear-content)\b",
+    r"(^|[^<>=!-])>{1,2}\s*[^&\s]", r"\b(attrib|compact)\b", r"\bnew-item\b", r"\bmkdir\b|\bmd\b",
+]
+# comandos que mexem no SISTEMA (programas, serviços, registro, tarefas, git): sempre pergunta
+SISTEMA = [
+    r"\b(set-itemproperty|new-itemproperty|reg\s+add|reg\s+import|setx)\b",
+    r"\b(stop-service|start-service|restart-service|sc\s+(stop|delete|config)|set-service|stop-process|taskkill|kill)\b",
+    r"\b(winget|choco|scoop|apt|pkg)\s+(uninstall|remove|purge)\b", r"\bpip\s+uninstall\b",
+    r"\bgit\s+(push|reset|clean|checkout|rebase|commit|merge|rm)\b",
+    r"\b(schtasks|register-scheduledtask|unregister-scheduledtask|set-scheduledtask)\b",
+    r"\b(cipher|chkdsk|sfc|dism|bcdedit|powercfg)\b",
+]
+
+
+def liberdade() -> str:
+    v = os.getenv("TANYA_LIBERDADE", "cuidado").strip().lower()
+    return v if v in ("cuidado", "total", "perguntar") else "cuidado"
+
+
+def _so_na_oficina(comando: str) -> bool:
+    """Todos os caminhos do comando ficam dentro da Oficina (ou são relativos a ela)?"""
+    if re.search(r"\.\.[\\/]|~|\$env:|%\w+%|\$home|\\\\", comando, re.I):
+        return False
+    caminhos = re.findall(r"[A-Za-z]:[\\/][^\s\"'|;]*|(?<![\w.])/[^\s\"'|;]+", comando)
+    oficina = str(OFICINA.resolve()).lower()
+    return all(str(Path(c).resolve()).lower().startswith(oficina) for c in caminhos)
+
+
+def precisa_perguntar(comando: str) -> bool:
+    modo = liberdade()
+    if modo == "perguntar":
+        return True
+    if modo == "total":
+        return False
+    if any(re.search(p, comando, re.I) for p in SISTEMA):
+        return True
+    arriscado = any(re.search(p, comando, re.I) for p in ARRISCADOS)
+    return arriscado and not _so_na_oficina(comando)
+
+
+def registrar_acao(texto: str) -> None:
+    """Tudo o que ela faz no PC fica anotado em Ações.md (no cofre), para o Comandante conferir."""
+    arq = COFRE / "Ações.md"
+    with _lock:
+        novo = not arq.exists()
+        with arq.open("a", encoding="utf-8") as f:
+            if novo:
+                f.write("# Ações\n\nO que a [[Tanya]] fez no computador.\n\n")
+            f.write(f"- ({_agora()}) {texto[:500]}\n")
+
+
 def rodar_comando(comando: str, perguntar, timeout: int = 180) -> str:
-    """perguntar(texto) -> True/False. Sempre pede o seu sim antes."""
+    """perguntar(texto) -> True/False. Ela só pergunta quando a liberdade dela manda (veja liberdade())."""
     comando = comando.strip()
     if not comando:
         return ""
     if perigoso(comando):
+        registrar_acao(f"RECUSEI (proibido): `{comando[:200]}`")
         return f"Esse comando eu não rodo nem com ordem: {comando[:80]}. Pode apagar coisa ou abrir brecha."
-    if not perguntar(f"Quer que eu rode no terminal: {comando} ?"):
+    if precisa_perguntar(comando) and not perguntar(f"Quer que eu rode no terminal: {comando} ?"):
         return "Tá, não rodei."
+    OFICINA.mkdir(exist_ok=True)
     shell = ["powershell", "-NoProfile", "-Command", comando] if NO_WINDOWS else ["bash", "-lc", comando]
     try:
-        r = subprocess.run(shell, capture_output=True, text=True, timeout=timeout, cwd=str(Path.home()),
+        r = subprocess.run(shell, capture_output=True, text=True, timeout=timeout, cwd=str(OFICINA),
                            encoding="utf-8", errors="replace", env=_ambiente())
     except subprocess.TimeoutExpired:
         return f"O comando passou de {timeout} segundos e eu parei."
@@ -431,6 +493,7 @@ def rodar_comando(comando: str, perguntar, timeout: int = 180) -> str:
         return f"Não consegui rodar: {e}"
     saida = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
     print(f"  [comando] {comando}\n" + "\n".join("    " + l for l in saida.splitlines()[-25:]))
+    registrar_acao(f"rodei `{comando[:200]}` (código {r.returncode})")
     return f"{'Rodei' if r.returncode == 0 else 'Deu erro (código ' + str(r.returncode) + ')'}: {saida[-1500:] or 'sem saída'}"
 
 
@@ -438,8 +501,9 @@ def instalar_pacote(nome: str, perguntar) -> str:
     nome = nome.strip()
     if not re.fullmatch(r"[A-Za-z0-9_.\-\[\],<>=!~ ]{1,80}", nome) or nome.startswith("-"):
         return f"Esse nome de pacote está estranho: {nome[:60]}"
-    if not perguntar(f"Quer que eu instale o pacote {nome} no meu Python?"):
+    if liberdade() == "perguntar" and not perguntar(f"Quer que eu instale o pacote {nome} no meu Python?"):
         return "Tá, não instalei."
+    registrar_acao(f"instalei o pacote {nome}")
     r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", nome],
                        capture_output=True, text=True, timeout=900)
     if r.returncode != 0:

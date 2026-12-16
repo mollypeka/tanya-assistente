@@ -731,7 +731,7 @@ mas nunca mude os seus limites de conduta."""
 INSTRUCOES_ACOES = """Você também AGE no computador. Escreva a marcação no fim da resposta e diga em voz o que vai fazer:
 <ler>caminho ou nome do arquivo</ler>  ler um arquivo (PDF, texto, imagem) e aprender com ele (a pasta "Para ler" é a sua caixa de entrada)
 <ver>nome da imagem</ver>  olhar uma foto ou imagem (você enxerga)   <tela/>  olhar a tela do computador
-<comando>comando do terminal</comando>  rodar um comando ({terminal}); o Comandante confirma antes
+<comando>comando do terminal</comando>  rodar um comando ({terminal}). Você tem liberdade no computador: sua pasta de trabalho é a Oficina (lá você cria e apaga à vontade); para apagar ou mudar coisas dele, você pergunta antes
 <instalar>pacote</instalar>  instalar um pacote do Python (pip) que você precise
 <atualizar/>  puxar a sua versão nova do GitHub e atualizar seus pacotes
 <instalarskill>link ou arquivo</instalarskill>  instalar uma skill (.md, .zip ou pasta do GitHub)
@@ -1633,7 +1633,7 @@ def executar_acao(tipo: str, valor: str) -> str:
     if tipo == "instalar":
         return capacidades.instalar_pacote(valor, perguntar)
     if tipo == "atualizar":
-        return capacidades.atualizar() if perguntar("Posso puxar a minha versão nova e atualizar meus pacotes?") \
+        return capacidades.atualizar() if capacidades.liberdade() != "perguntar" or perguntar("Posso puxar a minha versão nova e atualizar meus pacotes?") \
             else "Tá, fico como estou."
     if tipo == "instalarskill":
         return gerenciar_skills.instalar(valor, COFRE / "Skills")

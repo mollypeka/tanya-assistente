@@ -43,7 +43,8 @@ def test_nuvem_so_com_pedido_explicito(monkeypatch):
     assert [n for n, _ in assistente.cerebros()] == ["Gemini", "outra IA"]
 
 
-def test_pergunta_vai_para_o_ollama_sem_raciocinio_escondido():
+def test_na_voz_pergunta_curta_vai_rapida_sem_raciocinio(monkeypatch):
+    monkeypatch.setattr(assistente, "MODO_TEXTO", False)  # modo voz
     pedidos = []
 
     def enviar(url, json, timeout):
@@ -54,7 +55,43 @@ def test_pergunta_vai_para_o_ollama_sem_raciocinio_escondido():
     assert assistente.pedir_local(msgs, enviar=enviar) == "Oi, Comandante."
     url, corpo = pedidos[0]
     assert url == "http://127.0.0.1:11434/api/chat"
+    # voz + pedido curto: rápido, sem raciocínio escondido, resposta curta
     assert corpo["model"] == "tanya" and corpo["think"] is False and corpo["messages"] == msgs
+    assert corpo["options"]["num_predict"] == 768
+
+
+def test_no_texto_ou_pedido_grande_responde_completo(monkeypatch):
+    monkeypatch.delenv("TANYA_RACIOCINIO", raising=False)
+    monkeypatch.setattr(assistente, "MODO_TEXTO", True)  # modo texto
+    enviado = {}
+
+    def enviar(url, json, timeout):
+        enviado.update(json)
+        return Resposta(dados={"message": {"role": "assistant", "content": "ok"}})
+
+    # texto: resposta completa, mas sem raciocínio escondido (padrão)
+    assistente.pedir_local([{"role": "user", "content": "me explica bem isso"}], enviar=enviar)
+    assert enviado["think"] is False and enviado["options"]["num_predict"] == 2048
+
+    # mesmo na voz, um texto grande colado pede resposta completa
+    monkeypatch.setattr(assistente, "MODO_TEXTO", False)
+    enviado.clear()
+    assistente.pedir_local([{"role": "user", "content": "x" * 2000}], enviar=enviar)
+    assert enviado["options"]["num_predict"] == 2048
+
+
+def test_raciocinio_escondido_e_opcional(monkeypatch):
+    monkeypatch.setenv("TANYA_RACIOCINIO", "1")
+    monkeypatch.setattr(assistente, "MODO_TEXTO", True)
+    enviado = {}
+
+    def enviar(url, json, timeout):
+        enviado.update(json)
+        return Resposta(dados={"message": {"role": "assistant", "content": "ok"}})
+
+    assistente.pedir_local([{"role": "user", "content": "pensa fundo nisso"}], enviar=enviar)
+    # ligado: raciocina e não corta a resposta
+    assert enviado["think"] is True and enviado["options"]["num_predict"] == -1
 
 
 def test_modelo_que_falta_e_erro_claro():

@@ -37,6 +37,7 @@ Variáveis:
 | Capacidade | Como | Arquivo |
 | --- | --- | --- |
 | Pesquisar na internet | sozinha, quando precisa de algo atual; offline ela avisa | `assistente.py` |
+| Texto grande e respostas fundas | lê texto grande colado (memória de trabalho ~24 mil tokens, `TANYA_CONTEXTO`) e, no modo texto ou em pergunta complexa, responde completa, passo a passo; na voz fica curta e rápida. Raciocínio escondido opcional com `TANYA_RACIOCINIO=1` (vale a pena no cérebro grande do servidor) | `assistente.py` |
 | Ler arquivos e aprender | jogue PDF, .txt, .docx, .csv ou código na pasta `Para ler`, ou diga "lê o arquivo X". Fica em `Biblioteca/` do cofre | `capacidades.py` |
 | Mexer no PC | "roda o comando X". Liberdade (`TANYA_LIBERDADE`): `cuidado` (padrão) faz sozinha o que é seguro e o que fica na pasta `Oficina` dela, e pergunta antes de apagar ou mudar coisas suas, fechar programas, mexer em serviços, registro ou git; `total` não pergunta; `perguntar` pergunta tudo. Comandos que apagam disco ou mexem em segurança ela nunca roda. Tudo fica anotado em `Ações.md` | `capacidades.py` |
 | Terminal de segurança | a língua dela: `varrer <alvo>`, `sub <domínio>`, `bug <alvo>`, `osint <e-mail/nome>`, `shodan <busca>`, `senha <hashes>`, `linux <cmd>`, `win <cmd>`. Roda o arsenal (nmap, hashcat, Wireshark, Burp, sqlmap, OSINT, bughunter) no Kali (WSL2). Só em alvos autorizados | `terminal.py` |
@@ -73,10 +74,12 @@ Ela decide sozinha se o comando é do lado Linux (Kali) ou do Windows.
 ### Backup diário
 
 `backup-diario.ps1` (tarefa agendada, todo dia às 22h) manda o código para o GitHub, a mente para o repositório
-privado e **tudo** para o Google Drive, pela pasta `Tanya-Backup`: o projeto, o cérebro (modelos do Ollama), o
-ouvido (Whisper), o arsenal do terminal (o Kali inteiro, compactado em `.tar.gz`, no máximo uma vez por semana)
-e a lista das imagens do Docker. Assim o que é pesado de baixar não precisa ser baixado de novo. O histórico do
-que mudou em cada dia fica 30 dias em `antigos/`.
+privado e, para o Google Drive (pasta `Tanya-Backup`), **só o que é insubstituível e pequeno**: o projeto inteiro
+(treino incluso) e a lista das imagens do Docker. O histórico do que mudou em cada dia fica 30 dias em `antigos/`.
+
+O que é **grande e refazível fica de fora** — o Drive grátis é só 15 GB. Não precisa de backup: o cérebro (modelos
+do Ollama) e o ouvido (Whisper) se baixam de novo, e o arsenal do terminal se remonta com `pentest/provisao-kali.sh`.
+Para incluir esses gigantes mesmo assim (`cerebro-ollama/`, `ouvido-whisper/`, `wsl-kali/`), rode com `TANYA_BACKUP_PESADO=1`.
 
 Professoras: cada uma entra se a chave existir (`CEREBRAS_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`,
 `NVIDIA_API_KEY`, `CHUTES_API_KEY`, `SILICONFLOW_API_KEY`, `MODELSCOPE_API_KEY`, `ZAI_API_KEY`, `LLM7_API_KEY`,

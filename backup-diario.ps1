@@ -2,18 +2,19 @@
 #
 #  1. Código  -> GitHub tanya-assistente (público; o .gitignore deixa de fora segredos e a mente)
 #  2. Mente   -> GitHub tanya-mente (privado)
-#  3. Tudo    -> Google Drive (pelo app Google Drive para computador), pasta Tanya-Backup:
-#       projeto/          a pasta inteira do projeto (sem o .venv, lixo do Python e segredos)
-#       cerebro-ollama/   o cérebro dela (modelos do Ollama: pesos, olhos e receitas)
-#       ouvido-whisper/   o ouvido (Whisper)
-#       wsl-kali/         o arsenal do terminal (Kali inteiro, compactado .tar.gz) — no máx. 1x por semana
+#  3. Google Drive (pelo app Google Drive para computador), pasta Tanya-Backup. ENXUTO por padrão,
+#     porque o Drive grátis é só 15 GB. Guarda o que é insubstituível e pequeno:
+#       projeto/          a pasta inteira do projeto, treino incluso (sem o .venv, lixo do Python e segredos)
 #       docker/           a lista das imagens do Docker (para repuxar quando precisar)
 #       antigos/DATA.zip  o que mudou ou foi apagado em cada dia, compactado (dá para voltar no tempo)
-#     Só copia o que mudou. O pesado (cérebro, Kali) vai compactado para caber mais.
+#     O que é GRANDE e refazível fica de fora (não precisa de backup, dá para refazer):
+#       cérebro Ollama -> baixa/recria o modelo;  ouvido Whisper -> baixa de novo;
+#       arsenal Kali   -> remonta com pentest/provisao-kali.sh.
+#     Para incluir esses também (cerebro-ollama/, ouvido-whisper/, wsl-kali/), rode com TANYA_BACKUP_PESADO=1.
 #
 # Rodar na mão:   powershell -ExecutionPolicy Bypass -File backup-diario.ps1
-# Restaurar:      cérebro -> copie cerebro-ollama de volta para %USERPROFILE%\.ollama\models
-#                 arsenal -> wsl --import kali-linux <pasta> wsl-kali\kali-linux-arsenal.tar.gz
+#   com pesado:   $env:TANYA_BACKUP_PESADO="1"; powershell -ExecutionPolicy Bypass -File backup-diario.ps1
+# Restaurar:      arsenal -> wsl --import kali-linux <pasta> wsl-kali\kali-linux-arsenal.tar.gz (se tiver o pesado)
 # Outro destino:  variável TANYA_BACKUP_DESTINO (ex.: D:\Tanya-Backup)
 
 $ErrorActionPreference = "Continue"
@@ -22,6 +23,9 @@ $Pasta = Join-Path $env:USERPROFILE ".tanya-backup"
 New-Item -ItemType Directory -Force $Pasta | Out-Null
 $Log = Join-Path $Pasta "backup.log"
 $Hoje = Get-Date -Format "yyyy-MM-dd"
+# Por padrão o backup é ENXUTO: só o que é insubstituível e pequeno (projeto, mente, treino).
+# O que é grande E refazível (cérebro do Ollama, ouvido Whisper, arsenal Kali) só entra com TANYA_BACKUP_PESADO=1.
+$Pesado = ($env:TANYA_BACKUP_PESADO -eq "1")
 $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 
 function Anotar($texto) {
@@ -97,11 +101,15 @@ function Copiar($origem, $nome, $extra) {
 }
 
 Copiar $Projeto "projeto" @("/XD", ".venv", "__pycache__", ".pytest_cache", "/XF", ".cerebro-token", ".env", "*.pyc")
-$Modelos = if ($env:OLLAMA_MODELS) { $env:OLLAMA_MODELS } else { Join-Path $env:USERPROFILE ".ollama\models" }
-Copiar $Modelos "cerebro-ollama" @()
-$Whisper = Join-Path $env:USERPROFILE ".cache\huggingface\hub"
-Get-ChildItem $Whisper -Directory -Filter "models--*whisper*" -ErrorAction SilentlyContinue | ForEach-Object {
-    Copiar $_.FullName ("ouvido-whisper\" + $_.Name) @()
+if ($Pesado) {
+    $Modelos = if ($env:OLLAMA_MODELS) { $env:OLLAMA_MODELS } else { Join-Path $env:USERPROFILE ".ollama\models" }
+    Copiar $Modelos "cerebro-ollama" @()
+    $Whisper = Join-Path $env:USERPROFILE ".cache\huggingface\hub"
+    Get-ChildItem $Whisper -Directory -Filter "models--*whisper*" -ErrorAction SilentlyContinue | ForEach-Object {
+        Copiar $_.FullName ("ouvido-whisper\" + $_.Name) @()
+    }
+} else {
+    Anotar "Cérebro e ouvido: pulados (grandes e refazíveis). Para incluir, rode com TANYA_BACKUP_PESADO=1"
 }
 
 # 3b. O que é pesado de baixar, compactado (para não precisar baixar de novo):
@@ -115,7 +123,7 @@ $Kali = if ($env:TANYA_KALI) { $env:TANYA_KALI } else { "kali-linux" }
 $AlvoKali = Join-Path $Destino "wsl-kali"
 $TarGz = Join-Path $AlvoKali "$Kali-arsenal.tar.gz"
 $recente = (Test-Path $TarGz) -and (((Get-Date) - (Get-Item $TarGz).LastWriteTime).TotalDays -lt 7)
-if ((Get-Command wsl -ErrorAction SilentlyContinue) -and (Tem-Distro $Kali) -and -not $recente) {
+if ($Pesado -and (Get-Command wsl -ErrorAction SilentlyContinue) -and (Tem-Distro $Kali) -and -not $recente) {
     New-Item -ItemType Directory -Force $AlvoKali | Out-Null
     $tmpTar = Join-Path $Pasta "$Kali.tar"
     Anotar "Kali: exportando o arsenal do terminal (pode demorar alguns minutos)..."
@@ -130,7 +138,8 @@ if ((Get-Command wsl -ErrorAction SilentlyContinue) -and (Tem-Distro $Kali) -and
         } catch { Anotar "Kali: falhou ao compactar: $_" }
         Remove-Item $tmpTar -Force -ErrorAction SilentlyContinue
     } else { Anotar "Kali: a exportação não gerou arquivo (o WSL estava em uso?)" }
-} elseif ($recente) { Anotar "Kali no Drive: já está atual (menos de 7 dias), pulei" }
+} elseif (-not $Pesado) { Anotar "Kali: pulado (refazível com o pentest/provisao-kali.sh). Para incluir, TANYA_BACKUP_PESADO=1" }
+elseif ($recente) { Anotar "Kali no Drive: já está atual (menos de 7 dias), pulei" }
 
 # Docker: a lista das imagens (os blobs são grandes e dá para baixar de novo; guardo o que você tem)
 if (Get-Command docker -ErrorAction SilentlyContinue) {

@@ -88,7 +88,7 @@ DORA_PASTA = PASTA / "dora"
 LOCAL_URL = os.getenv("TANYA_LOCAL_URL", "http://127.0.0.1:11434").strip().rstrip("/")
 LOCAL_MODELO = os.getenv("TANYA_MODELO", "tanya").strip()
 # memória de trabalho em tokens: as instruções dela já usam ~3.500; 12 mil cabem na placa de 8 GB
-LOCAL_CONTEXTO = int(os.getenv("TANYA_CONTEXTO", "12288") or 12288)
+LOCAL_CONTEXTO = int(os.getenv("TANYA_CONTEXTO", "24576") or 24576)  # memória de trabalho: cabe texto grande colado
 
 
 def so_local() -> bool:
@@ -642,7 +642,7 @@ def caber_no_contexto(mensagens: list, limite: int | None = None) -> list:
     """Garante que tudo cabe na memória de trabalho do cérebro (senão o Ollama recusa com erro 400).
     Primeiro esquece as falas mais antigas; depois corta o começo do último pedido (notas e trechos)."""
     limite = limite or LOCAL_CONTEXTO
-    folga = 1500  # espaço para ela responder
+    folga = 4096 if MODO_TEXTO else 1500  # espaço para ela responder (mais no texto, que pode ser detalhado)
     tokens = lambda ms: sum(len(m.get("content") or "") for m in ms) / 3 + 800 * sum(len(m.get("images") or []) for m in ms)
     ms = list(mensagens)
     while tokens(ms) > limite - folga and len(ms) > 2:
@@ -662,6 +662,23 @@ def caber_no_contexto(mensagens: list, limite: int | None = None) -> list:
     return ms
 
 
+def _modo_resposta(mensagens: list) -> tuple[bool, int]:
+    """Decide o 'raciocínio escondido' e quão longa a resposta pode ser.
+    Texto, ou pedido grande/complexo: resposta COMPLETA. Voz + pedido curto: curta e rápida.
+    O raciocínio escondido (think) fica desligado por padrão — no 9B local ele é lento e às vezes come
+    a resposta. Ligue com TANYA_RACIOCINIO=1 (vale a pena num cérebro grande, no servidor)."""
+    ultimo = next((m.get("content") or "" for m in reversed(mensagens) if m.get("role") == "user"), "")
+    grande = len(ultimo) > 1200  # colou bastante texto ou fez uma pergunta longa
+    fundo = os.getenv("TANYA_RACIOCINIO", "0").strip() == "1"
+    if fundo:
+        limite_resp = -1         # sem corte: o raciocínio não pode comer a resposta
+    elif MODO_TEXTO or grande:
+        limite_resp = 2048       # texto ou pergunta complexa: responde por completo
+    else:
+        limite_resp = 768        # voz: curta e rápida
+    return fundo, limite_resp
+
+
 def pedir_local(mensagens: list, enviar=None) -> str:
     """Pergunta ao cérebro próprio (Ollama). Só aceita endereço deste aparelho ou https."""
     import urllib.parse
@@ -673,10 +690,12 @@ def pedir_local(mensagens: list, enviar=None) -> str:
     if partes.scheme != "https" and not (partes.scheme == "http" and local):
         raise FalhaCerebro("TANYA_LOCAL_URL precisa ser deste computador (ou https).")
     mensagens = caber_no_contexto(mensagens)
+    fundo, limite_resp = _modo_resposta(mensagens)
     corpo = {"model": LOCAL_MODELO, "messages": mensagens, "stream": False,
-             "think": False,  # sem o raciocínio escondido: responde mais rápido, bom para voz
-             # memória de trabalho: o Ollama abre só 4096 tokens, pouco para as instruções, notas e arquivos dela
-             "options": {"num_ctx": LOCAL_CONTEXTO}}
+             # raciocínio escondido ligado só quando ajuda (texto / pergunta complexa); na voz fica desligado p/ ser rápido
+             "think": fundo,
+             # memória de trabalho grande (o Ollama abre só 4096 sozinho) + espaço p/ a resposta
+             "options": {"num_ctx": LOCAL_CONTEXTO, "num_predict": limite_resp}}
     try:
         r = (enviar or httpx.post)(f"{LOCAL_URL}/api/chat", json=corpo, timeout=300)
     except httpx.HTTPError as e:
@@ -760,14 +779,22 @@ def montar_sistema() -> str:
         pesquisa = "- Você não tem acesso à internet: para notícias, preços e clima de hoje, avise que não consegue ver informação em tempo real."
     else:
         pesquisa = "- Use a pesquisa na internet quando a pergunta depender de informação atual (notícias, preços, clima, resultados)."
+    if MODO_TEXTO:
+        estilo = ("Você está conversando por TEXTO, lido na tela, então:\n"
+                  "- Responda com a profundidade que a pergunta pedir. Em perguntas complexas ou detalhadas,"
+                  " raciocine com calma e explique por completo, em parágrafos ou em passos, até fechar o assunto.\n"
+                  "- Pode usar listas e uma organização simples quando ajudar a entender. Nada de encurtar à força.\n"
+                  "- Não invente: se não tiver certeza, diga o que sabe e o que não sabe.")
+    else:
+        estilo = ("Suas respostas serão FALADAS em voz alta, então:\n"
+                  "- Seja breve e natural, como numa conversa (1 a 4 frases, a menos que peçam detalhes).\n"
+                  "- Não use markdown, listas, asteriscos, emojis nem links.")
     return f"""Você é {NOME}, uma assistente pessoal de voz, feminina, inteligente e espirituosa.
 Fale sempre em português do Brasil. Hoje é {hoje}.
 
 {personalidade}
 
-Suas respostas serão FALADAS em voz alta, então:
-- Seja breve e natural, como numa conversa (1 a 4 frases, a menos que peçam detalhes).
-- Não use markdown, listas, asteriscos, emojis nem links.
+{estilo}
 {pesquisa}
 
 Nota [[Tanya]] (quem você é e o que descobriu sobre si mesma):

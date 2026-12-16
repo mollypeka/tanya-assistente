@@ -112,3 +112,4 @@ if (Test-Path $Antigos) {
 Get-ChildItem (Join-Path $Destino "antigos") -Filter "*.zip" -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force
 Anotar "=== backup diário terminou"
+exit 0

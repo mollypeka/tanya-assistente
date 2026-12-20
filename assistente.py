@@ -759,7 +759,9 @@ INSTRUCOES_ACOES = """Você também AGE no computador. Escreva a marcação no f
 <melhorar>o que mudar em você</melhorar>  mudar o seu próprio código (o Comandante vê a mudança e confirma)
 <decidi>o que você decidiu sozinha e por quê</decidi>  quando tomar uma decisão sua (o que estudar, como agir, mudar um jeito seu)
 Só use quando ele pedir ou quando fizer sentido de verdade. Decisões você toma e conta para ele.
-Nunca invente o resultado de um comando ou o conteúdo de um arquivo: você só sabe depois de rodar ou ler."""
+Nunca invente o resultado de um comando ou o conteúdo de um arquivo: você só sabe depois de rodar ou ler.
+Depois de agir, você RECEBE o resultado e pode fazer o próximo passo (outra marcação) até terminar a tarefa;
+para tarefas de vários passos, faça um passo de cada vez."""
 
 
 def montar_sistema() -> str:
@@ -924,7 +926,9 @@ def cerebros() -> list:
     return lista or [("Claude", pensar_claude)]
 
 
-def pensar(fala: str) -> str:
+def pensar(fala: str, de_ferramenta: bool = False) -> str:
+    """Responde ao Comandante. de_ferramenta=True: 'fala' é o resultado de uma ação dela (passo do agente),
+    não algo que ele disse — não busca notas com isso e não pega pedido direto."""
     global trocas, recados_no_prompt
     if url_cerebro():
         return pensar_cerebro(fala)
@@ -934,17 +938,18 @@ def pensar(fala: str) -> str:
     elif not historico and not historico_compat:
         nova_conversa()
     contexto = ""
-    skill = buscar_skills(fala)
-    if skill:
-        contexto += f"(Trechos de skill para este pedido:\n{skill})\n\n"
-    livro = buscar_biblioteca(fala)
-    if livro:
-        contexto += f"(Trechos de arquivos que você leu:\n{livro})\n\n"
-    notas = buscar_notas(fala)
-    if notas:
-        contexto += f"(Notas do seu cérebro que podem ajudar:\n{notas})\n\n"
+    if not de_ferramenta:
+        skill = buscar_skills(fala)
+        if skill:
+            contexto += f"(Trechos de skill para este pedido:\n{skill})\n\n"
+        livro = buscar_biblioteca(fala)
+        if livro:
+            contexto += f"(Trechos de arquivos que você leu:\n{livro})\n\n"
+        notas = buscar_notas(fala)
+        if notas:
+            contexto += f"(Notas do seu cérebro que podem ajudar:\n{notas})\n\n"
     pedido = f"{contexto}O Comandante disse: {fala}" if contexto else fala
-    direto = capacidades.pedido_direto(fala)
+    direto = None if de_ferramenta else capacidades.pedido_direto(fala)
     if direto:
         o_que = capacidades.DESCRICAO[direto[0]].format(v=direto[1])
         pedido += (f"\n\n(Você vai {o_que} logo depois desta resposta. Diga só, em uma frase curta e do seu jeito,"
@@ -968,7 +973,7 @@ def pensar(fala: str) -> str:
         capacidades.marcar_recados_contados()
         recados_no_prompt = False
     historico_compat.extend([{"role": "user", "content": fala}, {"role": "assistant", "content": texto}])
-    anotar_diario(fala, voz.sem_tons(texto))
+    anotar_diario("(resultado das minhas ações)" if de_ferramenta else fala, voz.sem_tons(texto))
     anotar_aula(fala, texto, quem)
     mente.guardar_em_segundo_plano(COFRE, "conversa", APARELHO)  # a outra Tanya também aprende
     trocas += 1
@@ -1651,6 +1656,17 @@ def melhorar_a_si_mesma(pedido: str) -> str:
 
 
 def executar_acao(tipo: str, valor: str) -> str:
+    """Faz a ação e devolve uma frase para falar (a saída de comandos vira um resumo dela)."""
+    resultado = executar_acao_crua(tipo, valor)
+    if tipo == "comando":
+        return resumir_para_fala(f"rodar o comando {valor}", resultado)
+    if tipo == "terminal":
+        return resumir_para_fala(f"usar o meu terminal: {valor}", resultado)
+    return resultado
+
+
+def executar_acao_crua(tipo: str, valor: str) -> str:
+    """Faz a ação e devolve o resultado como veio (a saída inteira do comando, o que leu, o que viu)."""
     if tipo == "ler":
         return capacidades.ler_arquivo(valor)
     if tipo == "ver":
@@ -1658,9 +1674,9 @@ def executar_acao(tipo: str, valor: str) -> str:
     if tipo == "tela":
         return capacidades.ver_tela(valor)
     if tipo == "comando":
-        return resumir_para_fala(f"rodar o comando {valor}", capacidades.rodar_comando(valor, perguntar))
+        return capacidades.rodar_comando(valor, perguntar)
     if tipo == "terminal":
-        return resumir_para_fala(f"usar o meu terminal: {valor}", terminal.falar(valor, perguntar))
+        return terminal.falar(valor, perguntar)
     if tipo == "instalar":
         return capacidades.instalar_pacote(valor, perguntar)
     if tipo == "atualizar":
@@ -1673,15 +1689,49 @@ def executar_acao(tipo: str, valor: str) -> str:
     return ""
 
 
+# Agente: ela faz a ação, VÊ o resultado e decide o próximo passo, até terminar a tarefa.
+# Cada passo continua passando pelas regras de liberdade (pergunta antes do que é arriscado).
+MAX_PASSOS = int(os.getenv("TANYA_PASSOS", "4") or 4)
+SEM_VOLTA = {"melhorar", "atualizar", "instalarskill"}  # já terminam sozinhas: só conta o resultado
+PEDIDO_CONTINUAR = """(Resultado do que você acabou de fazer:
+{feitos}
+
+Continue a tarefa que o Comandante pediu. Se ainda falta algum passo, faça o próximo com outra marcação.
+Se já terminou, conte o resultado para ele, do seu jeito. Não repita uma ação que já fez e não invente resultado.)"""
+
+
 def executar_acoes_pendentes() -> None:
-    while acoes_pendentes:
-        tipo, valor = acoes_pendentes.pop(0)
-        try:
-            resultado = executar_acao(tipo, valor)
-        except Exception as e:
-            resultado = f"Deu ruim tentando isso: {e}"
-        if resultado:
-            falar(resultado)
+    feitas = set()
+    for passo in range(MAX_PASSOS + 1):
+        if not acoes_pendentes:
+            return
+        feitos, falas = [], []
+        while acoes_pendentes:
+            tipo, valor = acoes_pendentes.pop(0)
+            if (tipo, valor) in feitas:  # não fica em círculo repetindo a mesma coisa
+                continue
+            feitas.add((tipo, valor))
+            try:
+                if tipo in SEM_VOLTA:
+                    falas.append(executar_acao(tipo, valor))
+                    continue
+                cru = executar_acao_crua(tipo, valor)
+            except Exception as e:
+                cru = f"Deu ruim tentando isso: {e}"
+            feitos.append((tipo, valor, cru or "(sem saída)"))
+        for f in falas:
+            if f:
+                falar(f)
+        if not feitos:
+            continue
+        if passo == MAX_PASSOS:  # acabaram as voltas: só conta o que deu, como antes
+            for tipo, valor, cru in feitos:
+                acao = f"rodar o comando {valor}" if tipo == "comando" else f"{tipo} {valor}"
+                falar(resumir_para_fala(acao, cru))
+            acoes_pendentes.clear()
+            return
+        texto = "\n".join(f"- <{t}>{v}</{t}>:\n{c[-3000:]}" for t, v, c in feitos)
+        falar(pensar(PEDIDO_CONTINUAR.format(feitos=texto), de_ferramenta=True))
 
 
 def ligar_capacidades() -> None:

@@ -47,6 +47,8 @@ Variáveis:
 | Moldar a personalidade | anota como foi mudando em `Personalidade.md` (vale mais que o texto original) | `aprender.py` |
 | Decidir e contar | anota as decisões em `Decisões.md` e conta as novidades em `Recados.md` na próxima conversa | `capacidades.py` |
 | Melhorar o próprio código | "melhora você pra ...": mostra a mudança e só aplica com o seu sim. Desfazer: `--desfazer` | `autoaperfeicoar.py` |
+| Agente de vários passos | depois de agir ela VÊ o resultado e faz o próximo passo sozinha, até terminar (no máx. `TANYA_PASSOS`, padrão 4). Não repete a mesma ação e cada passo segue as regras de liberdade | `assistente.py` |
+| Prova (medir se melhorou) | `python prova.py tanya:4b tanya:4b-v2`: 18 perguntas que se conferem sozinhas (raciocínio, programação com código executado, segurança, agente, conversa). Notas em `Treino/provas/` | `prova.py` |
 | Professoras | IAs abertas e grátis (gpt-oss, Qwen, DeepSeek, GLM) dão nota e corrigem as respostas dela em segundo plano. Nunca respondem por ela | `professoras.py` |
 
 Pelo terminal: `python assistente.py --ler arquivo.pdf`, `--skill <link>`, `--skills`, `--remover-skill X`,

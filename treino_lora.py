@@ -14,6 +14,10 @@ import sys
 import time
 from pathlib import Path
 
+# Sem "hub kernels": o transformers tentava baixar kernels prontos da internet a cada treino e travava
+# no limite do HuggingFace (erro 429). PyTorch puro funciona igual, sem depender de rede.
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
+
 PASTA = Path(__file__).resolve().parent
 sys.path.insert(0, str(PASTA))
 from treino import BASES, FORA, TREINO, proxima_versao  # noqa: E402

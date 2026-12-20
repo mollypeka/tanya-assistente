@@ -7,7 +7,8 @@ Passos (cada um pode ser rodado sozinho):
   python treino.py --caderno            monta Treino/caderno.jsonl com as aulas boas e as corrigidas
   python treino.py --treinar [4b|9b]    treina o LoRA (precisa do ambiente de treino, veja abaixo)
   python treino.py --ollama  [4b|9b]    junta, converte para GGUF e cria tanya:<tamanho>-vN no Ollama
-  python treino.py --tudo    [4b|9b]    os três em sequência
+  python treino.py --provar  [4b|9b]    prova (prova.py): a última versão treinada contra a de antes
+  python treino.py --tudo    [4b|9b]    os quatro em sequência (caderno, treino, Ollama e prova)
 
 O que entra no treino (nada de outras IAs respondendo por ela):
   - só respostas do cérebro próprio dela (quem = tanya);
@@ -103,12 +104,28 @@ def proxima_versao(tamanho: str) -> str:
     return f"{tamanho}-v{max(feitas, default=1) + 1}"
 
 
+def versoes_para_comparar(tamanho: str) -> tuple[str, str]:
+    """(anterior, nova) para a prova: a última treinada contra a de antes dela (a v2 contra a original)."""
+    nova = int(proxima_versao(tamanho).rsplit("-v", 1)[1]) - 1
+    anterior = f"tanya:{tamanho}" if nova <= 2 else f"tanya:{tamanho}-v{nova - 1}"
+    return anterior, f"tanya:{tamanho}-v{nova}"
+
+
+def provar(tamanho: str) -> None:
+    """Aplica a prova na versão anterior e na nova e mostra o placar (prova.py)."""
+    import prova
+    anterior, nova = versoes_para_comparar(tamanho)
+    print(f"\n[prova] {anterior} x {nova}")
+    print(prova.quadro([prova.aplicar(anterior), prova.aplicar(nova)]))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--caderno", action="store_true")
     ap.add_argument("--treinar", nargs="?", const="4b")
     ap.add_argument("--ollama", nargs="?", const="4b")
     ap.add_argument("--tudo", nargs="?", const="4b")
+    ap.add_argument("--provar", nargs="?", const="4b")
     ap.add_argument("--epocas", type=float, default=3)
     a = ap.parse_args()
     if a.caderno or a.tudo:
@@ -120,6 +137,8 @@ def main() -> None:
     if a.ollama or a.tudo:
         import treino_lora
         treino_lora.para_ollama(a.ollama or a.tudo)
+    if a.provar or a.tudo:  # a nova versão só vale se a prova mostrar que melhorou
+        provar(a.provar or a.tudo)
 
 
 if __name__ == "__main__":

@@ -92,7 +92,7 @@ def _carregar(base: Path, quatro_bits: bool):
 ALVOS = r".*(language_model|model\.layers).*\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj|down_proj|in_proj\w*|out_proj)"
 
 
-def _exemplos(tok, maximo: int = 1024) -> list[dict]:
+def _exemplos(tok, maximo: int = int(os.getenv("TANYA_TREINO_MAX", "2048") or 2048)) -> list[dict]:
     """Tokens de cada conversa; só a resposta da Tanya conta para o aprendizado (o resto é mascarado)."""
     exs = []
     for linha in (TREINO / "caderno.jsonl").read_text(encoding="utf-8").splitlines():

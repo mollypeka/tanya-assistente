@@ -764,6 +764,16 @@ Depois de agir, você RECEBE o resultado e pode fazer o próximo passo (outra ma
 para tarefas de vários passos, faça um passo de cada vez."""
 
 
+ESTILO_TEXTO = ("Você está conversando por TEXTO, lido na tela, então:\n"
+                "- Responda com a profundidade que a pergunta pedir. Em perguntas complexas ou detalhadas,"
+                " raciocine com calma e explique por completo, em parágrafos ou em passos, até fechar o assunto.\n"
+                "- Pode usar listas e uma organização simples quando ajudar a entender. Nada de encurtar à força.\n"
+                "- Não invente: se não tiver certeza, diga o que sabe e o que não sabe.")
+ESTILO_VOZ = ("Suas respostas serão FALADAS em voz alta, então:\n"
+              "- Seja breve e natural, como numa conversa (1 a 4 frases, a menos que peçam detalhes).\n"
+              "- Não use markdown, listas, asteriscos, emojis nem links.")
+
+
 def montar_sistema() -> str:
     fatos = fatos_comandante()
     lista = "\n".join(f"- {f}" for f in fatos) or "(ainda não sei nada sobre o usuário)"
@@ -781,16 +791,7 @@ def montar_sistema() -> str:
         pesquisa = "- Você não tem acesso à internet: para notícias, preços e clima de hoje, avise que não consegue ver informação em tempo real."
     else:
         pesquisa = "- Use a pesquisa na internet quando a pergunta depender de informação atual (notícias, preços, clima, resultados)."
-    if MODO_TEXTO:
-        estilo = ("Você está conversando por TEXTO, lido na tela, então:\n"
-                  "- Responda com a profundidade que a pergunta pedir. Em perguntas complexas ou detalhadas,"
-                  " raciocine com calma e explique por completo, em parágrafos ou em passos, até fechar o assunto.\n"
-                  "- Pode usar listas e uma organização simples quando ajudar a entender. Nada de encurtar à força.\n"
-                  "- Não invente: se não tiver certeza, diga o que sabe e o que não sabe.")
-    else:
-        estilo = ("Suas respostas serão FALADAS em voz alta, então:\n"
-                  "- Seja breve e natural, como numa conversa (1 a 4 frases, a menos que peçam detalhes).\n"
-                  "- Não use markdown, listas, asteriscos, emojis nem links.")
+    estilo = ESTILO_TEXTO if MODO_TEXTO else ESTILO_VOZ
     return f"""Você é {NOME}, uma assistente pessoal de voz, feminina, inteligente e espirituosa.
 Fale sempre em português do Brasil. Hoje é {hoje}.
 
@@ -1657,6 +1658,8 @@ def melhorar_a_si_mesma(pedido: str) -> str:
 
 def executar_acao(tipo: str, valor: str) -> str:
     """Faz a ação e devolve uma frase para falar (a saída de comandos vira um resumo dela)."""
+    if tipo == "ler":
+        return capacidades.ler_arquivo(valor)
     resultado = executar_acao_crua(tipo, valor)
     if tipo == "comando":
         return resumir_para_fala(f"rodar o comando {valor}", resultado)
@@ -1667,8 +1670,16 @@ def executar_acao(tipo: str, valor: str) -> str:
 
 def executar_acao_crua(tipo: str, valor: str) -> str:
     """Faz a ação e devolve o resultado como veio (a saída inteira do comando, o que leu, o que viu)."""
-    if tipo == "ler":
-        return capacidades.ler_arquivo(valor)
+    if tipo == "ler":  # no meio de uma tarefa ela precisa do CONTEÚDO, não só do comentário
+        arq = capacidades._achar(valor)
+        trecho = ""
+        if arq and arq.is_file():
+            try:
+                trecho = capacidades.extrair_texto(arq).strip()[:2500]
+            except Exception:
+                trecho = ""
+        dito = capacidades.ler_arquivo(arq or valor)
+        return dito + (f"\n\nConteúdo de {arq.name}:\n{trecho}" if trecho else "")
     if tipo == "ver":
         return capacidades.ver_imagem(valor)
     if tipo == "tela":

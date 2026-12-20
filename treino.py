@@ -64,7 +64,7 @@ def montar_caderno(cofre: Path, destino: Path | None = None) -> tuple[Path, dict
         if any(a in str(c.get("professora", "")).lower() for a in ABERTOS):
             correcoes[c.get("data")] = c  # a mais recente vale
     sistema = sistema_curto()
-    exemplos, conta = [], {"do_comandante": 0, "corrigidas": 0, "boas": 0, "fora": 0}
+    exemplos, conta = [], {"do_comandante": 0, "corrigidas": 0, "boas": 0, "fundo": 0, "agente": 0, "fora": 0}
     for a in aulas:
         if a.get("quem") != "tanya" or not a.get("pedido"):
             conta["fora"] += 1
@@ -83,6 +83,15 @@ def montar_caderno(cofre: Path, destino: Path | None = None) -> tuple[Path, dict
         ex = {"messages": [{"role": "system", "content": sistema}, {"role": "user", "content": a["pedido"]},
                            {"role": "assistant", "content": resposta.strip()}]}
         exemplos += [ex] * vezes
+    # aulas da fábrica (fabrica_aulas.py): respostas aprofundadas e tarefas de vários passos no terminal.
+    # Cada passo da tarefa vira um exemplo, para ela aprender TODAS as decisões (o treino aprende a última fala).
+    for t in _jsonl(cofre / "Aprendizado" / "tarefas.jsonl"):
+        msgs = t.get("messages") or []
+        if not any(a in str(t.get("professora", "")).lower() for a in ABERTOS) or len(msgs) < 3:
+            conta["fora"] += 1
+            continue
+        conta["agente" if t.get("tipo") == "agente" else "fundo"] += 1
+        exemplos += [{"messages": msgs[:i + 1]} for i, m in enumerate(msgs) if m.get("role") == "assistant"]
     random.Random(42).shuffle(exemplos)
     destino = destino or TREINO / "caderno.jsonl"
     destino.parent.mkdir(parents=True, exist_ok=True)

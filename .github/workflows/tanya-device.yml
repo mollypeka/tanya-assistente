@@ -1,0 +1,53 @@
+name: Tanya Device Control (APK)
+
+on:
+  push:
+    branches: [tanya-device-control]
+    paths:
+      - "android/**"
+      - ".github/workflows/tanya-device.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.9"
+
+      - name: Testes de lógica (segurança, planos, habilidades)
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Gerar o APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Guardar o APK no build
+        uses: actions/upload-artifact@v4
+        with:
+          name: tanya-device-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+
+      - name: Publicar para baixar no celular
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: device-v${{ github.run_number }}
+          name: Tanya Device Control ${{ github.run_number }}
+          prerelease: true
+          body: |
+            APK do Tanya Device Control (controle real do Android pela Tanya).
+            Baixe o arquivo .apk abaixo no celular e instale por cima do anterior.
+          files: android/app/build/outputs/apk/debug/app-debug.apk

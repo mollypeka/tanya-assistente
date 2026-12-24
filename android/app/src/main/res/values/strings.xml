@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tanya Device</string>
+    <string name="share_label">Mandar para a Tanya</string>
+    <string name="accessibility_label">Tanya (controle do celular)</string>
+    <string name="accessibility_description">Deixa a Tanya ler a tela e tocar em botões para fazer as tarefas que você pede. Ações importantes (enviar mensagem, pagar, apagar, permissões) sempre pedem a sua confirmação.</string>
+    <string name="notification_label">Tanya (notificações e mídia)</string>
+</resources>

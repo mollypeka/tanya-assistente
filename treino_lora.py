@@ -24,6 +24,7 @@ from treino import BASES, FORA, TREINO, assinatura, ponto_de_controle, proxima_v
 
 PY_TREINO = FORA / "venv" / "Scripts" / "python.exe"
 OLLAMA = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
+COMPRESSOR = OLLAMA.parent / "lib" / "ollama" / "llama-quantize.exe"
 
 
 def _no_python_de_treino(*args) -> None:
@@ -208,9 +209,10 @@ def _ollama(tamanho: str) -> None:
     print(f"[treino] juntando {versao} nos pesos (no processador, pode levar uns minutos)...")
     modelo = _carregar(base, quatro_bits=False)
     modelo = PeftModel.from_pretrained(modelo, adaptador).merge_and_unload()
+    shutil.rmtree(junto, ignore_errors=True)  # sobra de uma tentativa anterior atrapalha a conversão
     modelo.save_pretrained(junto, safe_serialization=True)
     for arq in base.iterdir():  # tokenizer, processor, template...
-        if arq.is_file() and not arq.name.endswith(".safetensors") and not (junto / arq.name).exists():
+        if arq.is_file() and ".safetensors" not in arq.name and not (junto / arq.name).exists():  # o índice da base também não
             shutil.copy2(arq, junto / arq.name)
     del modelo
     torch.cuda.empty_cache()
@@ -230,17 +232,22 @@ def _ollama(tamanho: str) -> None:
                     "--force"], check=True)
     gguf_bruto.unlink(missing_ok=True)
     shutil.rmtree(junto, ignore_errors=True)
+    # o Ollama novo não comprime GGUF sozinho: usa o compressor que vem junto dele
+    pequeno = gguf.with_name(f"tanya-{versao}-q4_K_M.gguf")
+    print("[treino] comprimindo para q4_K_M...")
+    subprocess.run([str(COMPRESSOR), str(gguf), str(pequeno), "Q4_K_M"], check=True)
+    gguf.unlink(missing_ok=True)
 
     # mesmo Modelfile do cérebro atual, trocando só os pesos de linguagem (os olhos continuam os mesmos)
     atual = (PASTA / "tanya" / f"Modelfile-{tamanho}").read_text(encoding="utf-8").splitlines()
     froms = [i for i, l in enumerate(atual) if l.startswith("FROM ")]
-    atual[froms[0]] = f"FROM {gguf}"
+    atual[froms[0]] = f"FROM {pequeno}"
     modelfile = PASTA / "tanya" / f"Modelfile-{versao}"
     modelfile.write_text("\n".join(atual) + "\n", encoding="utf-8")
     nome = f"tanya:{versao}"
-    print(f"[treino] criando {nome} no Ollama (comprimindo para q4_K_M)...")
-    subprocess.run([str(OLLAMA), "create", nome, "-f", str(modelfile), "--quantize", "q4_K_M"], check=True)
-    gguf.unlink(missing_ok=True)  # o Ollama já guardou a versão comprimida
+    print(f"[treino] criando {nome} no Ollama...")
+    subprocess.run([str(OLLAMA), "create", nome, "-f", str(modelfile)], check=True)
+    pequeno.unlink(missing_ok=True)  # o Ollama já guardou a sua cópia
     print(f"[treino] pronto: {nome}. Para usar: TANYA_MODELO={nome}")
 
 

@@ -48,7 +48,7 @@ def test_nucleo_usa_memoria_e_grava_a_conversa(url, ana):
     assert "Farofa" not in sistema and "Farofa" in contexto_de(modelo.pedidos[0])
     assert [m["role"] for m in mensagens] == ["user", "assistant", "user"]
     assert mensagens[0]["content"] == "Qual o nome do meu gato?"
-    assert "Tanya Degurechaff" in sistema
+    assert "você é a Tanya" in sistema
 
 
 def test_falha_do_modelo_ou_limite_nao_grava_nada(url, ana):

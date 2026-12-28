@@ -25,7 +25,7 @@ TRAVAS = ["PERIGOSOS", "SISTEMA", "ARRISCADOS", "precisa_perguntar", "registrar_
 MAX_CODIGO = 16000
 
 PEDIDO_ESCOLHER = """Você vai melhorar o seu próprio código (você é a Tanya, um programa Python).
-O Comandante pediu: "{pedido}"
+O Fábio pediu: "{pedido}"
 
 Seus arquivos e as funções de cada um:
 {mapa}
@@ -34,7 +34,7 @@ Responda SÓ com um JSON, sem explicação:
 {{"arquivo": "nome.py", "funcoes": ["ate", "quatro", "funcoes"], "novo_arquivo": ""}}
 Use "novo_arquivo" (ex.: "clima.py") só se for melhor criar um arquivo novo; nesse caso "arquivo" é onde ligar ele."""
 
-PEDIDO_EDITAR = """Você é a Tanya e vai mudar o seu próprio código Python para atender o Comandante: "{pedido}"
+PEDIDO_EDITAR = """Você é a Tanya e vai mudar o seu próprio código Python para atender o Fábio: "{pedido}"
 
 Código atual (trechos de {arquivo}):
 {codigo}

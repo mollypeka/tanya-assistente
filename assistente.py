@@ -41,9 +41,9 @@ import voz
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 # ------------------------------ CONFIGURAÇÃO ------------------------------
-NOME = os.getenv("ASSISTENTE_NOME", "Tanya Degurechaff")
+NOME = os.getenv("ASSISTENTE_NOME", "Tanya")
 # palavras que a chamam (o reconhecimento de voz às vezes escreve "Tânia")
-CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania,degurechaff").split(",")]
+CHAMADAS = [p.strip().lower() for p in os.getenv("ASSISTENTE_CHAMADA", "tanya,tânia,tania").split(",")]
 
 # Voz expressiva (OpenAI). Usada se a variável OPENAI_API_KEY existir.
 VOZ_OPENAI = os.getenv("ASSISTENTE_VOZ_OPENAI", "marin")  # femininas: marin, coral, nova, shimmer, sage
@@ -51,7 +51,7 @@ VOZ_OPENAI_MODELO = os.getenv("ASSISTENTE_VOZ_MODELO", "gpt-4o-mini-tts-2025-12-
 TOM_DE_VOZ = os.getenv("ASSISTENTE_TOM", (
     "Fale em português do Brasil, com sotaque brasileiro natural. "
     "Voz de uma garota de 16 anos, esperta e debochada: tom seco e irônico, natural, "
-    "com um pouco de tédio fingido e orgulho. Nunca soe militar, fofa nem infantil."
+    "com um pouco de tédio fingido, orgulho e egoísmo. Nunca soe solene, fofa nem infantil."
 ))
 # Voz grátis (Microsoft Edge). Estilos de garota jovem: teste com  tanya --testar-voz
 ESTILOS_VOZ = {
@@ -161,7 +161,7 @@ def pensar_cerebro(fala: str) -> str:
     except urllib.error.HTTPError as e:
         print(f"  [cérebro] erro {e.code}")
         return {401: "Meu acesso ao cérebro venceu. Rode o comando com entrar.",
-                429: "Atingimos o limite de hoje, Comandante."}.get(
+                429: "Atingimos o limite de hoje, Fábio."}.get(
             e.code, "Meu cérebro teve um problema. Tente de novo.")
     except Exception as e:  # sem rede, endereço errado...
         print(f"  [cérebro] {e}")
@@ -230,7 +230,7 @@ def preparar_cofre() -> None:
             "# Cérebro da Tanya\n\n"
             "Este cofre é a memória da [[Tanya]]. Ela escreve aqui sozinha.\n\n"
             "- [[Tanya]]: quem ela é e o que descobriu sobre si mesma\n"
-            "- [[Comandante]]: o que ela sabe sobre você\n"
+            "- [[Comandante|Fábio]]: o que ela sabe sobre você\n"
             "- [[Estado]]: o humor dela agora\n"
             "- Conhecimento/: coisas que ela aprendeu\n"
             "- Opiniões/: opiniões próprias dela\n"
@@ -245,7 +245,7 @@ def preparar_cofre() -> None:
         )
     if not (COFRE / "Tanya.md").exists():
         (COFRE / "Tanya.md").write_text(
-            "# Tanya\n\nSou a Tanya Degurechaff, 16 anos, assistente do [[Comandante]].\n"
+            "# Tanya\n\nSou a Tanya, 16 anos, assistente do [[Comandante|Fábio]].\n"
             "Meu humor atual fica em [[Estado]].\n\n## O que descobri sobre mim\n",
             encoding="utf-8",
         )
@@ -258,7 +258,7 @@ def preparar_cofre() -> None:
             except (json.JSONDecodeError, OSError):
                 pass
         cmd.write_text(
-            "# Comandante\n\nO que a [[Tanya]] sabe sobre você.\n\n"
+            "# Fábio\n\nO que a [[Tanya]] sabe sobre você.\n\n"
             + "".join(f"- {f}\n" for f in antigos),
             encoding="utf-8",
         )
@@ -332,8 +332,8 @@ def ensinar(fala: str) -> str | None:
     m = LEMBRA.match(fala)
     if m:
         fato = " ".join(m.group(1).split()).rstrip(".")
-        aprender([f"O Comandante pediu para lembrar: {fato}"])
-        return f"Guardado, Comandante: {fato}."
+        aprender([f"O Fábio pediu para lembrar: {fato}"])
+        return f"Guardado, Fábio: {fato}."
     m = CORRIGE.match(fala)
     if m and corrigir_ultima_aula(m.group(1).strip()):
         return "Anotei a resposta certa. No próximo treino eu aprendo de vez."
@@ -357,8 +357,8 @@ def anotar_diario(fala: str, resposta: str) -> None:
     ligados.clear()
     acrescentar(
         COFRE / "Diário" / f"{hoje_str()}.md",
-        f"- **{agora_str()}** Comandante: {fala[:300]}\n  - Tanya: {resposta[:400]}\n{links}",
-        cabecalho=f"# Diário {hoje_str()}\n\nConversas com o [[Comandante]].\n\n",
+        f"- **{agora_str()}** Fábio: {fala[:300]}\n  - Tanya: {resposta[:400]}\n{links}",
+        cabecalho=f"# Diário {hoje_str()}\n\nConversas com o [[Comandante|Fábio]].\n\n",
     )
 
 
@@ -422,6 +422,13 @@ def guardar_no_cerebro(texto: str) -> str:
     return re.sub(rf"</?({TIPOS_TAG})\b[^>]*>", "", texto, flags=re.I)
 
 
+def sem_quartel(texto: str) -> str:
+    """As notas antigas ainda dizem "Comandante" e o sobrenome do anime. O cofre fica como está
+    (o nome do arquivo não muda, para o PC e o celular continuarem sincronizando); ela só não lê assim."""
+    texto = re.sub(r"\[\[Comandante(?:\|[^\]]*)?\]\]", "Fábio", texto)
+    return re.sub(r"\bComandante\b", "Fábio", texto).replace("Tanya Degurechaff", "Tanya")
+
+
 def sem_acento(s: str) -> str:
     import unicodedata
 
@@ -434,7 +441,7 @@ fazer faz fala falar quero queria pode podia seria sera tanya major comandante""
 
 
 def buscar_notas(texto: str, limite: int = 3, max_chars: int = 2400) -> str:
-    """Procura no cofre as notas que têm a ver com o que o Comandante disse."""
+    """Procura no cofre as notas que têm a ver com o que o Fábio disse."""
     palavras = {w for w in re.findall(r"\w{4,}", sem_acento(texto))} - PALAVRAS_VAZIAS
     if not palavras or not COFRE.exists():
         return ""
@@ -458,7 +465,7 @@ def buscar_notas(texto: str, limite: int = 3, max_chars: int = 2400) -> str:
         total += len(trecho)
         if total > max_chars:
             break
-    return "\n\n".join(partes)
+    return sem_quartel("\n\n".join(partes))
 
 
 # --- Skills: habilidades em Skills/ (um .md, ou uma pasta com SKILL.md e outros arquivos) ---
@@ -643,7 +650,7 @@ def pedir_compat(mensagens: list) -> str:
 
     modelos = modelos_compat()
     if not modelos:  # nunca usa modelo pago sem você escolher
-        raise FalhaCerebro("Não achei nenhuma IA grátis disponível agora, Comandante.")
+        raise FalhaCerebro("Não achei nenhuma IA grátis disponível agora, Fábio.")
     erro = "Tive um problema com a outra IA. Tenta de novo."
     for modelo in list(modelos):
         try:
@@ -671,9 +678,9 @@ def pedir_compat(mensagens: list) -> str:
         print(f"  [outra IA] {r.status_code} ({modelo}): {r.text[:300]}")
         if r.status_code in (401, 403):
             print("  [chave] A chave da outra IA foi recusada. Confira OPENROUTER_API_KEY (começa com sk-or-).")
-            raise FalhaCerebro("A chave da outra IA foi recusada, Comandante.")
+            raise FalhaCerebro("A chave da outra IA foi recusada, Fábio.")
         if r.status_code == 429:
-            erro = "As IAs grátis estão no limite agora, Comandante. Tente mais tarde."
+            erro = "As IAs grátis estão no limite agora, Fábio. Tente mais tarde."
     raise FalhaCerebro(erro)
 
 
@@ -774,9 +781,9 @@ historico: list = []
 sistema_atual = ""
 
 
-INSTRUCOES_CEREBRO = """Seu cérebro é um cofre do Obsidian (notas ligadas com [[links]]) que só você e o Comandante usam.
+INSTRUCOES_CEREBRO = """Seu cérebro é um cofre do Obsidian (notas ligadas com [[links]]) que só você e o Fábio usam.
 Para guardar algo, escreva no FIM da resposta estas marcações (elas não são lidas em voz alta):
-<lembrar>fato duradouro sobre o Comandante</lembrar>
+<lembrar>fato duradouro sobre o Fábio</lembrar>
 <nota sobre="Tema">algo que você aprendeu; pode citar outras notas como [[Outro Tema]]</nota>
 <opiniao sobre="Tema">sua opinião própria e o porquê</opiniao>
 <eu>algo que você descobriu sobre si mesma</eu>
@@ -795,7 +802,7 @@ INSTRUCOES_ACOES = """Você também AGE no computador. Escreva a marcação no f
 <instalar>pacote</instalar>  instalar um pacote do Python (pip) que você precise
 <atualizar/>  puxar a sua versão nova do GitHub e atualizar seus pacotes
 <instalarskill>link ou arquivo</instalarskill>  instalar uma skill (.md, .zip ou pasta do GitHub)
-<melhorar>o que mudar em você</melhorar>  mudar o seu próprio código (o Comandante vê a mudança e confirma)
+<melhorar>o que mudar em você</melhorar>  mudar o seu próprio código (o Fábio vê a mudança e confirma)
 <decidi>o que você decidiu sozinha e por quê</decidi>  quando tomar uma decisão sua (o que estudar, como agir, mudar um jeito seu)
 Só use quando ele pedir ou quando fizer sentido de verdade. Decisões você toma e conta para ele.
 Nunca invente o resultado de um comando ou o conteúdo de um arquivo: você só sabe depois de rodar ou ler.
@@ -831,7 +838,7 @@ def montar_sistema() -> str:
     else:
         pesquisa = "- Use a pesquisa na internet quando a pergunta depender de informação atual (notícias, preços, clima, resultados)."
     estilo = ESTILO_TEXTO if MODO_TEXTO else ESTILO_VOZ
-    return f"""Você é {NOME}, uma assistente pessoal de voz, feminina, inteligente e espirituosa.
+    return sem_quartel(f"""Você é {NOME}, uma assistente pessoal de voz, feminina, inteligente e espirituosa.
 Fale sempre em português do Brasil. Hoje é {hoje}.
 
 {personalidade}
@@ -842,7 +849,7 @@ Fale sempre em português do Brasil. Hoje é {hoje}.
 Nota [[Tanya]] (quem você é e o que descobriu sobre si mesma):
 {sobre_mim}
 
-Nota [[Comandante]] (o que você sabe sobre o usuário):
+Nota [[Comandante|Fábio]] (o que você sabe sobre o usuário):
 {lista}
 
 Nota [[Estado]] (seu humor da última vez):
@@ -860,7 +867,7 @@ Suas skills (habilidades na pasta Skills do cofre):
 
 {aprendizado.INSTRUCOES}
 
-{INSTRUCOES_ACOES.format(terminal="PowerShell" if os.name == "nt" else "bash")}"""
+{INSTRUCOES_ACOES.format(terminal="PowerShell" if os.name == "nt" else "bash")}""")
 
 
 def extras_do_prompt() -> str:
@@ -939,7 +946,7 @@ def responder_com_pesquisa(texto: str, pedido: str, funcao) -> str:
         achado = pesquisar_web(consulta)
     if achado:
         extra = (f"(Resultados da internet para \"{consulta}\":\n{achado}\n"
-                 "Responda ao Comandante usando isso, do seu jeito, sem pedir outra pesquisa e sem ler links.)")
+                 "Responda ao Fábio usando isso, do seu jeito, sem pedir outra pesquisa e sem ler links.)")
     else:
         extra = ("(A pesquisa na internet não funcionou agora. Diga que está sem internet e responda"
                  " com o que você já sabe, sem pedir outra pesquisa.)")
@@ -967,7 +974,7 @@ def cerebros() -> list:
 
 
 def pensar(fala: str, de_ferramenta: bool = False) -> str:
-    """Responde ao Comandante. de_ferramenta=True: 'fala' é o resultado de uma ação dela (passo do agente),
+    """Responde ao Fábio. de_ferramenta=True: 'fala' é o resultado de uma ação dela (passo do agente),
     não algo que ele disse — não busca notas com isso e não pega pedido direto."""
     global trocas, recados_no_prompt
     if url_cerebro():
@@ -994,7 +1001,7 @@ def pensar(fala: str, de_ferramenta: bool = False) -> str:
         notas = buscar_notas(fala)
         if notas:
             contexto += f"(Notas do seu cérebro que podem ajudar:\n{notas})\n\n"
-    pedido = f"{contexto}O Comandante disse: {fala}" if contexto else fala
+    pedido = f"{contexto}O Fábio disse: {fala}" if contexto else fala
     direto = None if de_ferramenta else capacidades.pedido_direto(fala)
     if direto:
         o_que = capacidades.DESCRICAO[direto[0]].format(v=direto[1])
@@ -1026,9 +1033,9 @@ def pensar(fala: str, de_ferramenta: bool = False) -> str:
     return texto
 
 
-PEDIDO_REFLEXAO = """Agora você está sozinha, pensando, sem o Comandante ouvindo.
+PEDIDO_REFLEXAO = """Agora você está sozinha, pensando, sem o Fábio ouvindo.
 Releia o diário de hoje abaixo e reflita em primeira pessoa, em 3 a 6 frases:
-o que aprendeu, como o Comandante estava, o que fez bem, o que deve melhorar e o que quer saber da próxima vez.
+o que aprendeu, como o Fábio estava, o que fez bem, o que deve melhorar e o que quer saber da próxima vez.
 Depois use as marcações do seu cérebro (<nota>, <opiniao>, <eu>, <humor>, <lembrar>) para guardar
 o que valer a pena. Não repita o que já está nas notas.
 
@@ -1045,7 +1052,7 @@ def refletir() -> None:
     if not diario:
         return
     print("  [cérebro] refletindo sobre a conversa...")
-    texto = pensar_sozinha(montar_sistema(), PEDIDO_REFLEXAO.format(diario=diario))
+    texto = pensar_sozinha(montar_sistema(), PEDIDO_REFLEXAO.format(diario=sem_quartel(diario)))
     trocas = 0
     if not texto:
         return
@@ -1056,7 +1063,7 @@ def refletir() -> None:
     acrescentar(
         COFRE / "Reflexões" / f"Reflexão {hoje_str()}.md",
         f"## {agora_str()}\n\n{corpo}\n" + (f"\nLigado a: {links}\n" if links else "") + "\n",
-        cabecalho=f"# Reflexão {hoje_str()}\n\nSobre o dia [[{hoje_str()}]] com o [[Comandante]].\n\n",
+        cabecalho=f"# Reflexão {hoje_str()}\n\nSobre o dia [[{hoje_str()}]] com o [[Comandante|Fábio]].\n\n",
     )
     print("  [cérebro] reflexão guardada.")
 
@@ -1135,7 +1142,7 @@ def pensar_gemini(fala: str) -> str:
     if r is None or r.status_code != 200:
         codigo = r.status_code if r is not None else 0
         if codigo == 429:
-            raise FalhaCerebro("Atingi o limite grátis do Google por agora, Comandante. Tente mais tarde.")
+            raise FalhaCerebro("Atingi o limite grátis do Google por agora, Fábio. Tente mais tarde.")
         if codigo in (400, 401, 403) and ("key" in r.text.lower() or "chave" in r.text.lower() or codigo != 400):
             print("  [chave] A chave do Gemini foi recusada. Crie outra em aistudio.google.com"
                   " (Get API key) e confira se não ficou 'sua-chave' ou espaços.")
@@ -1198,7 +1205,7 @@ def pensar_claude(fala: str) -> str:
         print(f"  [erro da API] {e.status_code}: {e.message}")
         if "credit" in str(e.message).lower():
             print("  [dica] adicione créditos em console.anthropic.com > Billing (é separado do plano do claude.ai).")
-            return "Meu cérebro está sem créditos, Comandante. Adicione saldo no Console da Anthropic."
+            return "Meu cérebro está sem créditos, Fábio. Adicione saldo no Console da Anthropic."
         return "Tive um problema no servidor. Tenta de novo."
     except Exception as e:  # ex.: nenhuma chave configurada
         historico.pop()
@@ -1643,7 +1650,8 @@ def testar_voz() -> None:
     if voz.configurada():
         print(f"\n--- Voz {voz.nome_do_servico()} (a configurada), com tons")
         frase = ("[sarcastic] Oi, idiota. Tanya aqui. [whispering] Vou te contar um segredo... "
-                 "[higher pitch] Você esqueceu de novo?! [lower pitch][calm] Tudo bem. Vamos resolver.")
+                 "[angry][louder] Você esqueceu de novo?! [excited][higher pitch] Mas eu resolvi, porque eu sou ótima! "
+                 "[lower pitch][calm] Pode agradecer. Você me deve uma.")
         print(f"  {frase}")
         with voz.Interruptor() as parar:
             falar_elevenlabs(frase, parar)
@@ -1669,7 +1677,7 @@ SIM = re.compile(r"\b(sim|pode|claro|manda|vai|isso|ok|beleza|bora|fechou|confir
 
 
 def perguntar(texto: str) -> bool:
-    """Pede o sim do Comandante (digitado ou falado). Qualquer outra coisa é não."""
+    """Pede o sim do Fábio (digitado ou falado). Qualquer outra coisa é não."""
     if MODO_TEXTO:
         try:
             resposta = input(f"Tanya: {texto} (s/n) ").strip()
@@ -1688,7 +1696,7 @@ def resumir_para_fala(acao: str, resultado: str) -> str:
         return resultado
     texto = pensar_sozinha(sistema_atual or montar_sistema(),
                            f"Você acabou de {acao}. Resultado:\n{resultado[-2500:]}\n\n"
-                           "Conte ao Comandante em 1 ou 2 frases, do seu jeito, o que deu. Sem markdown.")
+                           "Conte ao Fábio em 1 ou 2 frases, do seu jeito, o que deu. Sem markdown.")
     texto, _ = capacidades.separar_acoes(guardar_no_cerebro(texto or ""))  # resumindo ela não age de novo
     return limpar_para_fala(texto) or resultado[:300]
 
@@ -1752,7 +1760,7 @@ SEM_VOLTA = {"melhorar", "atualizar", "instalarskill"}  # já terminam sozinhas:
 PEDIDO_CONTINUAR = """(Resultado do que você acabou de fazer:
 {feitos}
 
-Continue a tarefa que o Comandante pediu. Se ainda falta algum passo, faça o próximo com outra marcação.
+Continue a tarefa que o Fábio pediu. Se ainda falta algum passo, faça o próximo com outra marcação.
 Se já terminou, conte o resultado para ele, do seu jeito. Não repita uma ação que já fez e não invente resultado.)"""
 
 

@@ -1,5 +1,5 @@
 """O que a Tanya FAZ além de conversar: ler arquivos, rodar comandos, instalar pacotes,
-se atualizar e contar ao Comandante o que aprendeu e decidiu.
+se atualizar e contar ao Fábio o que aprendeu e decidiu.
 
 Tudo que mexe no computador pergunta antes ("Posso?"). Nada aqui chama outra IA.
 
@@ -95,7 +95,7 @@ def recado(texto: str) -> None:
         novo = not arq.exists()
         with arq.open("a", encoding="utf-8") as f:
             if novo:
-                f.write("# Recados\n\nO que a [[Tanya]] quer contar ao [[Comandante]].\n\n")
+                f.write("# Recados\n\nO que a [[Tanya]] quer contar ao [[Comandante|Fábio]].\n\n")
             f.write(f"- ({_agora()}) {texto[:400]}\n")
 
 
@@ -124,7 +124,7 @@ def secao_prompt() -> str:
     novos = recados_novos()
     partes = []
     if novos:
-        partes.append("Coisas que você fez ou decidiu sozinha e ainda não contou ao Comandante (conte no começo,"
+        partes.append("Coisas que você fez ou decidiu sozinha e ainda não contou ao Fábio (conte no começo,"
                       " de forma natural e curta, só as mais interessantes):\n" + "\n".join(f"- {r}" for r in novos))
     try:
         decisoes = [l[2:] for l in (COFRE / "Decisões.md").read_text(encoding="utf-8").splitlines()
@@ -238,7 +238,7 @@ def ver_tela(pergunta: str = "") -> str:
         return f"Não consegui ver a tela: {e}"
     if not _pensar:
         return visto
-    resposta = _pensar(_sistema(), f"Você olhou a tela do computador do Comandante e viu isto:\n{visto[:4000]}\n\n"
+    resposta = _pensar(_sistema(), f"Você olhou a tela do computador do Fábio e viu isto:\n{visto[:4000]}\n\n"
                                    f"Ele perguntou: {pergunta or 'o que tem na tela?'}\n"
                                    "Responda em 1 a 3 frases, do seu jeito, sem markdown.")
     return re.sub(r"<[^>]+>", "", _guardar(resposta) if (_guardar and resposta) else (resposta or visto)).strip()
@@ -300,7 +300,7 @@ def _so_letras(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s)
 
 
-PEDIDO_LER = """Você está sozinha, lendo um arquivo que o Comandante te deu: "{nome}" (parte {i} de {n}).
+PEDIDO_LER = """Você está sozinha, lendo um arquivo que o Fábio te deu: "{nome}" (parte {i} de {n}).
 
 {trecho}
 
@@ -354,7 +354,7 @@ def ler_arquivo(caminho: str | Path, mover: bool = True, pergunta: str = "") -> 
     recado(f"{verbo} {arq.name}: {resumo}")
     if pergunta and _pensar:  # ele perguntou algo específico sobre o arquivo
         resposta = _pensar(_sistema(), f"{verbo} {arq.name}. O conteúdo:\n{texto[:5000]}\n\n"
-                                       f"O Comandante perguntou: {pergunta}\n"
+                                       f"O Fábio perguntou: {pergunta}\n"
                                        "Responda em 1 a 3 frases, do seu jeito, sem markdown e sem inventar.")
         if resposta:
             limpo = _guardar(resposta) if _guardar else resposta
@@ -462,7 +462,7 @@ def precisa_perguntar(comando: str) -> bool:
 
 
 def registrar_acao(texto: str) -> None:
-    """Tudo o que ela faz no PC fica anotado em Ações.md (no cofre), para o Comandante conferir."""
+    """Tudo o que ela faz no PC fica anotado em Ações.md (no cofre), para o Fábio conferir."""
     arq = COFRE / "Ações.md"
     with _lock:
         novo = not arq.exists()
@@ -538,7 +538,7 @@ def atualizar() -> str:
     return " ".join(partes)
 
 
-# ------------------------------ pedidos diretos do Comandante ------------------------------
+# ------------------------------ pedidos diretos do Fábio ------------------------------
 # O cérebro pequeno às vezes inventa que rodou. Quando o pedido é claro, o código mesmo entende.
 _FIM_PEDIDO = (r"(?:\s+e\s+(?:me\s+)?(?:diz|diga|fala|fale|conta|conte|mostra|mostre|ve|vê|veja)\b.*)?"
                r"(?:,?\s+(?:pra\s+mim|para\s+mim|por\s+favor|a[ií]|agora|rapidinho))*[\s.,!?]*$")

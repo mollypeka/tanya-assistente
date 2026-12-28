@@ -1,6 +1,6 @@
 """Professoras da Tanya: IAs abertas e grátis que CORRIGEM as aulas dela em segundo plano.
 
-Elas nunca respondem pelo Comandante e nunca falam com ele: só leem o caderno de aulas
+Elas nunca respondem pelo Fábio e nunca falam com ele: só leem o caderno de aulas
 (Aprendizado/aulas.jsonl), dão uma nota de 0 a 10 e escrevem como a resposta ficaria melhor,
 do jeito da Tanya. As correções vão para Aprendizado/correcoes.jsonl. Elas servem para:
   1. a Tanya ver, já na próxima conversa, as lições das respostas que saíram ruins;
@@ -49,11 +49,11 @@ Personalidade dela:
 {personalidade}
 
 O que ela CONSEGUE fazer (não corrija como se ela não pudesse): pensa num cérebro próprio, offline, sem outras IAs;
-pesquisa na internet quando precisa de algo atual; estuda sozinha; lê arquivos que o Comandante passa; roda comandos
+pesquisa na internet quando precisa de algo atual; estuda sozinha; lê arquivos que o Fábio passa; roda comandos
 e instala pacotes depois de ele confirmar; instala skills; guarda memórias com marcações no fim da resposta.
 Marcas de tom como [sarcastic] ou [sighing] e <emphasis>...</emphasis> são permitidas (a voz usa), mas com moderação.
 
-O Comandante (usuário) disse:
+O Fábio (usuário) disse:
 {pedido}
 
 A Tanya respondeu:

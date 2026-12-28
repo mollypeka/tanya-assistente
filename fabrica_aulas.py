@@ -55,7 +55,7 @@ def _assistente():
 
 def sistema_fundo() -> str:
     a = _assistente()
-    return f"Você é a Tanya, IA pessoal do Comandante. Fale sempre em português do Brasil.\n\n{personalidade()}\n\n{a.ESTILO_TEXTO}"
+    return f"Você é a Tanya, IA pessoal do Fábio. Fale sempre em português do Brasil.\n\n{personalidade()}\n\n{a.ESTILO_TEXTO}"
 
 
 def sistema_agente() -> str:
@@ -87,7 +87,7 @@ def _json(texto: str):
 # ---------------- aula: respostas aprofundadas ----------------
 
 def aula_fundo(area: str, perguntar=None) -> dict | None:
-    q = consultar(f"Crie UMA pergunta difícil e realista que o Comandante — brasileiro que programa, mexe com "
+    q = consultar(f"Crie UMA pergunta difícil e realista que o Fábio — brasileiro que programa, mexe com "
                   f"segurança e pentest autorizado, e usa Windows com Kali no WSL — faria à IA dele, sobre: {area}. "
                   "Escreva só a pergunta, em português, sem responder.", perguntar)
     if not q:
@@ -98,7 +98,7 @@ def aula_fundo(area: str, perguntar=None) -> dict | None:
                   "código quando ajudar e confira se está correto. Se não tiver certeza de algo, diga. Mantenha o "
                   "jeito dela (direta, espirituosa), mas a prioridade é a resposta estar CERTA e COMPLETA. "
                   "Português do Brasil. Escreva só a resposta dela.\n\n"
-                  f"Pergunta do Comandante: {pergunta}", perguntar)
+                  f"Pergunta do Fábio: {pergunta}", perguntar)
     if not r or len(r[0]) < 300:
         return None
     return {"tipo": "fundo", "professora": r[1], "data": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -173,12 +173,12 @@ def montar_sala(sala: Path, perguntar=None) -> list[str]:
 
 
 def _conversa_em_texto(msgs: list) -> str:
-    rotulo = {"user": "COMANDANTE (ou RESULTADO das ações dela)", "assistant": "TANYA"}
+    rotulo = {"user": "FÁBIO (ou RESULTADO das ações dela)", "assistant": "TANYA"}
     return "\n\n".join(f"{rotulo[m['role']]}:\n{m['content']}" for m in msgs if m["role"] != "system")
 
 
 def aula_agente(sala: Path, arquivos: list[str], perguntar=None, rodar=subprocess.run, terminal_falar=None) -> dict | None:
-    t = consultar("Crie UMA tarefa que o Comandante pediria para a IA dele fazer no PC, usando o terminal, que se "
+    t = consultar("Crie UMA tarefa que o Fábio pediria para a IA dele fazer no PC, usando o terminal, que se "
                   "resolve só LENDO coisas na pasta de trabalho dela (listar, abrir e ler arquivos, procurar um texto, "
                   "contar linhas, achar um erro num log, conferir um dado de uma planilha, ver a versão do Python). "
                   f"Os arquivos da pasta são: {', '.join(arquivos)}. Escreva só o pedido, curto, em português.", perguntar)

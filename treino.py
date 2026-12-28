@@ -12,9 +12,9 @@ Passos (cada um pode ser rodado sozinho):
 
 O que entra no treino (nada de outras IAs respondendo por ela):
   - só respostas do cérebro próprio dela (quem = tanya);
-  - a correção que o Comandante escreveu na aula vale mais que tudo (entra 3 vezes);
+  - a correção que o Fábio escreveu na aula vale mais que tudo (entra 3 vezes);
   - nota de professora < 8 com correção: entra a resposta corrigida (2 vezes);
-  - nota >= 8 (ou nota do Comandante >= 7): entra a resposta dela como estava;
+  - nota >= 8 (ou nota do Fábio >= 7): entra a resposta dela como estava;
   - só correções de professoras de licença aberta (professoras.ABERTOS).
 
 Ambiente de treino (fica fora do projeto, em %USERPROFILE%\\.tanya-treino):
@@ -54,8 +54,13 @@ def _jsonl(arq: Path) -> list[dict]:
 def sistema_curto() -> str:
     p = PASTA / "personalidade.txt"
     pers = p.read_text(encoding="utf-8").strip() if p.exists() else ""
-    return ("Você é a Tanya, assistente pessoal de voz do Comandante (Fabio). Fale português do Brasil, "
+    return ("Você é a Tanya, assistente pessoal de voz do Fábio. Fale português do Brasil, "
             "curto e natural, sem markdown.\n\n" + pers)[:4000]
+
+
+def jeito_novo(texto: str) -> str:
+    """Conversas antigas diziam "Comandante" e o sobrenome do anime: o treino não repete isso."""
+    return re.sub(r"\bComandante\b", "Fábio", texto).replace("Tanya Degurechaff", "Tanya")
 
 
 def montar_caderno(cofre: Path, destino: Path | None = None) -> tuple[Path, dict]:
@@ -82,7 +87,7 @@ def montar_caderno(cofre: Path, destino: Path | None = None) -> tuple[Path, dict
             continue
         conta[tipo] += 1
         ex = {"messages": [{"role": "system", "content": sistema}, {"role": "user", "content": a["pedido"]},
-                           {"role": "assistant", "content": resposta.strip()}]}
+                           {"role": "assistant", "content": jeito_novo(resposta.strip())}]}
         exemplos += [ex] * vezes
     # aulas da fábrica (fabrica_aulas.py): respostas aprofundadas e tarefas de vários passos no terminal.
     # Cada passo da tarefa vira um exemplo, para ela aprender TODAS as decisões (o treino aprende a última fala).

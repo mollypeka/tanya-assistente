@@ -9,8 +9,8 @@ if /i "%~1"=="trocar" set "FISH_API_KEY="
 set "TANYA_NUVEM="
 set "TANYA_VOZ_FISH=1"
 if /i "%~1"=="dora" set "TANYA_VOZ_FISH="
-rem Voz dela na Fish Audio (Guerreira Mistica Brasileira). Para mudar, troque o codigo abaixo.
-set "FISH_VOICE_ID=b2a8078022174971a630fcd6296f57b9"
+rem Voz dela na Fish Audio (a antiga, de antes de 28/12). Para mudar, troque o codigo abaixo.
+set "FISH_VOICE_ID=f8c62d0d4fae46f8b44ab141e990a7e2"
 setx FISH_VOICE_ID "%FISH_VOICE_ID%" >nul
 
 if not defined TANYA_VOZ_FISH goto cerebro

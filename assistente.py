@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -88,7 +89,11 @@ DORA_PASTA = PASTA / "dora"
 LOCAL_URL = os.getenv("TANYA_LOCAL_URL", "http://127.0.0.1:11434").strip().rstrip("/")
 LOCAL_MODELO = os.getenv("TANYA_MODELO", "tanya").strip()
 # memória de trabalho em tokens: as instruções dela já usam ~3.500; 12 mil cabem na placa de 8 GB
-LOCAL_CONTEXTO = int(os.getenv("TANYA_CONTEXTO", "24576") or 24576)  # memória de trabalho: cabe texto grande colado
+# memória de trabalho: menor no dia a dia (mais rápida) e cresce sozinha quando chega texto grande
+LOCAL_CONTEXTO = int(os.getenv("TANYA_CONTEXTO", "12288") or 12288)
+CONTEXTO_MAXIMO = max(24576, LOCAL_CONTEXTO)
+MODELO_DE_VOZ = os.getenv("TANYA_MODELO_VOZ", "tanya:4b").strip()  # cabe inteiro em placa de 8 GB junto do ouvido
+FICAR_CARREGADA = "30m"  # sem recarregar o cérebro a cada pausa na conversa
 
 
 def so_local() -> bool:
@@ -725,6 +730,47 @@ def _modo_resposta(mensagens: list) -> tuple[bool, int]:
     return fundo, limite_resp
 
 
+_contexto_em_uso = 0
+
+
+def contexto_para(mensagens: list) -> int:
+    """Trocar o tamanho recarrega o cérebro (demora): por isso só cresce, e só quando precisa."""
+    global _contexto_em_uso
+    atual = _contexto_em_uso or LOCAL_CONTEXTO
+    if sum(len(m.get("content") or "") for m in mensagens) / 3 + 3000 > atual:
+        atual = CONTEXTO_MAXIMO
+    _contexto_em_uso = atual
+    return atual
+
+
+def modelo_para_conversar(modo_texto: bool, buscar=None) -> str:
+    """Na voz, o cérebro que cabe na placa (responde em segundos). Digitando, o maior."""
+    if modo_texto or os.getenv("TANYA_MODELO", "").strip() or not MODELO_DE_VOZ:
+        return LOCAL_MODELO
+    try:
+        import httpx
+
+        nomes = [m.get("name") for m in (buscar or httpx.get)(f"{LOCAL_URL}/api/tags", timeout=5).json()["models"]]
+    except Exception:
+        return LOCAL_MODELO
+    return MODELO_DE_VOZ if MODELO_DE_VOZ in nomes else LOCAL_MODELO
+
+
+def preaquecer() -> None:
+    """Carrega o cérebro enquanto ela ainda está dando oi, para a primeira resposta não demorar."""
+    def carregar():
+        try:
+            import httpx
+
+            httpx.post(f"{LOCAL_URL}/api/generate", timeout=300, json={
+                "model": LOCAL_MODELO, "keep_alive": FICAR_CARREGADA,
+                "options": {"num_ctx": _contexto_em_uso or LOCAL_CONTEXTO}})
+        except Exception:
+            pass
+
+    threading.Thread(target=carregar, daemon=True).start()
+
+
 def pedir_local(mensagens: list, enviar=None) -> str:
     """Pergunta ao cérebro próprio (Ollama). Só aceita endereço deste aparelho ou https."""
     import urllib.parse
@@ -735,13 +781,15 @@ def pedir_local(mensagens: list, enviar=None) -> str:
     local = partes.hostname in ("127.0.0.1", "localhost", "::1")
     if partes.scheme != "https" and not (partes.scheme == "http" and local):
         raise FalhaCerebro("TANYA_LOCAL_URL precisa ser deste computador (ou https).")
-    mensagens = caber_no_contexto(mensagens)
+    contexto = contexto_para(mensagens)
+    mensagens = caber_no_contexto(mensagens, contexto)
     fundo, limite_resp = _modo_resposta(mensagens)
     corpo = {"model": LOCAL_MODELO, "messages": mensagens, "stream": False,
              # raciocínio escondido ligado só quando ajuda (texto / pergunta complexa); na voz fica desligado p/ ser rápido
              "think": fundo,
              # memória de trabalho grande (o Ollama abre só 4096 sozinho) + espaço p/ a resposta
-             "options": {"num_ctx": LOCAL_CONTEXTO, "num_predict": limite_resp}}
+             "keep_alive": FICAR_CARREGADA,
+             "options": {"num_ctx": contexto, "num_predict": limite_resp}}
     try:
         r = (enviar or httpx.post)(f"{LOCAL_URL}/api/chat", json=corpo, timeout=300)
     except httpx.HTTPError as e:
@@ -1920,8 +1968,12 @@ def main() -> None:
 
 
 def conversar(modo_texto: bool, apertar_enter: bool) -> None:
-    global MODO_TEXTO
+    global MODO_TEXTO, LOCAL_MODELO
     MODO_TEXTO = modo_texto
+    if so_local() and not url_cerebro():
+        LOCAL_MODELO = modelo_para_conversar(modo_texto)
+        print(f"  [cérebro próprio] usando {LOCAL_MODELO}")
+        preaquecer()
     if modo_texto:
         falar("Oi, amigo. Vai digitando, que eu finjo que não estou ocupada.")
     elif apertar_enter:

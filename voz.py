@@ -11,6 +11,7 @@ import math
 import os
 import re
 import subprocess
+import time
 import sys
 import threading
 import urllib.error
@@ -89,25 +90,36 @@ def _contar_uso(caracteres: int) -> None:
     ARQ_USO.write_text(json.dumps({"dia": hoje, "caracteres": usados + caracteres}), encoding="utf-8")
 
 
+# Fish lenta ou fora: não segura a conversa. Desiste rápido, a reserva fala, e depois tenta de novo.
+PAUSA_FISH = 180  # segundos sem tentar depois de uma demora
+_fish_parada_ate = 0.0
+
+
 def _pedir(caminho: str, corpo: dict | None = None, enviar=None, cabecalhos=None):
     fish = servico() == "fish"
     nome_chave = "FISH_API_KEY" if fish else "ELEVENLABS_API_KEY"
     chave = _env(nome_chave)
     if not chave:
         raise FalhaVoz(f"falta {nome_chave}")
+    global _fish_parada_ate
+    if fish and time.monotonic() < _fish_parada_ate:
+        raise FalhaVoz("a Fish Audio está lenta; uso a reserva e tento de novo daqui a pouco")
+    espera = _numero("FISH_ESPERA", 10, 3, 120) if fish else 30
     credencial = {"Authorization": f"Bearer {chave}"} if fish else {"xi-api-key": chave}
     pedido = urllib.request.Request(
         (API_FISH if fish else API) + caminho,
         None if corpo is None else json.dumps(corpo).encode(),
         {**credencial, "Content-Type": "application/json", **(cabecalhos or {})})
     try:
-        return (enviar or urllib.request.urlopen)(pedido, timeout=30)
+        return (enviar or urllib.request.urlopen)(pedido, timeout=espera)
     except urllib.error.HTTPError as e:
         motivo = {401: "chave recusada ou sem créditos", 402: "sem crédito para este modelo",
                   404: "Voice ID não encontrado",
                   429: "muitos pedidos"}.get(e.code, "pedido recusado")
         raise FalhaVoz(f"{motivo} (erro {e.code})") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
+        if fish:
+            _fish_parada_ate = time.monotonic() + PAUSA_FISH
         raise FalhaVoz(f"sem conexão com a {nome_do_servico()}") from e
 
 

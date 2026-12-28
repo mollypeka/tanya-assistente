@@ -1971,7 +1971,8 @@ def conversar(modo_texto: bool, apertar_enter: bool) -> None:
     global MODO_TEXTO, LOCAL_MODELO
     MODO_TEXTO = modo_texto
     if so_local() and not url_cerebro():
-        LOCAL_MODELO = modelo_para_conversar(modo_texto)
+        # o grande só quando ele escolhe digitar; sem microfone continua o rápido (o que cabe na placa)
+        LOCAL_MODELO = modelo_para_conversar("--texto" in sys.argv)
         print(f"  [cérebro próprio] usando {LOCAL_MODELO}")
         preaquecer()
     if modo_texto:

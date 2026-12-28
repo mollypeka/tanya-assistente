@@ -7,6 +7,7 @@ class Tags:
 
 
 def test_voz_usa_o_cerebro_que_cabe_na_placa(monkeypatch):
+    monkeypatch.setattr(assistente, "MODELO_DE_VOZ", "tanya:4b")
     monkeypatch.delenv("TANYA_MODELO", raising=False)
     buscar = lambda *a, **k: Tags()
     assert assistente.modelo_para_conversar(False, buscar) == "tanya:4b"

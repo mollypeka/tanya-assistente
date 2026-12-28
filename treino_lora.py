@@ -20,7 +20,7 @@ os.environ.setdefault("USE_HUB_KERNELS", "NO")
 
 PASTA = Path(__file__).resolve().parent
 sys.path.insert(0, str(PASTA))
-from treino import BASES, FORA, TREINO, proxima_versao  # noqa: E402
+from treino import BASES, FORA, TREINO, assinatura, ponto_de_controle, proxima_versao  # noqa: E402
 
 PY_TREINO = FORA / "venv" / "Scripts" / "python.exe"
 OLLAMA = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
@@ -69,6 +69,14 @@ def _parar_ollama_modelos() -> None:
         pass
 
 
+def _nao_deixar_dormir() -> None:
+    """Segura o PC acordado enquanto este treino roda (o Windows libera sozinho quando o processo termina)."""
+    if os.name == "nt":
+        import ctypes
+
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # contínuo + sistema
+
+
 def _carregar(base: Path, quatro_bits: bool):
     import torch
     from transformers import AutoConfig, AutoModelForCausalLM, AutoModelForImageTextToText, BitsAndBytesConfig
@@ -110,9 +118,11 @@ def _exemplos(tok, maximo: int = int(os.getenv("TANYA_TREINO_MAX", "2048") or 20
 
 def _treinar(tamanho: str, epocas: float) -> None:
     import torch
-    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+    from peft import (LoraConfig, get_peft_model, get_peft_model_state_dict, prepare_model_for_kbit_training,
+                      set_peft_model_state_dict)
     from transformers import AutoTokenizer
 
+    _nao_deixar_dormir()
     base = baixar_base(tamanho)
     _parar_ollama_modelos()
     tok = AutoTokenizer.from_pretrained(base)
@@ -129,8 +139,24 @@ def _treinar(tamanho: str, epocas: float) -> None:
     acumular, passos = 4, 0
     total = int(len(exs) * epocas)
     modelo.train()
+
+    # continuar de onde parou (PC desligado, queda, travamento...)
+    ponto = ponto_de_controle(tamanho)
+    marca = assinatura(TREINO / "caderno.jsonl", tamanho, epocas)
+    salvar_cada = max(1, int(os.getenv("TANYA_TREINO_SALVAR", "3") or 3))
+    comeco = 0
+    if ponto.exists():
+        guardado = torch.load(ponto, map_location="cpu", weights_only=True)
+        if guardado["assinatura"] == marca:
+            set_peft_model_state_dict(modelo, guardado["lora"])
+            otim.load_state_dict(guardado["otim"])
+            comeco, passos = guardado["proximo"], guardado["passos"]
+            print(f"[treino] retomando do passo {passos} (exemplo {comeco}/{total})", flush=True)
+        else:
+            print("[treino] o caderno mudou desde o treino parado: começo do zero.", flush=True)
+
     inicio = time.time()
-    for i in range(total):
+    for i in range(comeco, total):
         ex = exs[i % len(exs)]
         ids = torch.tensor([ex["input_ids"]], device="cuda")
         rot = torch.tensor([ex["labels"]], device="cuda")
@@ -143,12 +169,19 @@ def _treinar(tamanho: str, epocas: float) -> None:
             passos += 1
             print(f"[treino] passo {passos}  exemplo {i + 1}/{total}  perda {perda.item() * acumular:.3f}  "
                   f"({time.time() - inicio:.0f}s)", flush=True)
+            if passos % salvar_cada == 0 or i + 1 == total:
+                ponto.parent.mkdir(parents=True, exist_ok=True)
+                torch.save({"assinatura": marca, "lora": get_peft_model_state_dict(modelo),
+                            "otim": otim.state_dict(), "proximo": i + 1, "passos": passos}, f"{ponto}.novo")
+                os.replace(f"{ponto}.novo", ponto)  # troca de uma vez: nunca fica um arquivo pela metade
+                print(f"[treino] ponto salvo no passo {passos}", flush=True)
     versao = proxima_versao(tamanho)
     destino = TREINO / "adaptadores" / versao
     modelo.save_pretrained(destino)
     (destino / "treino.json").write_text(json.dumps({
         "base": BASES[tamanho], "exemplos": len(exs), "epocas": epocas, "lora_r": 16,
         "data": time.strftime("%Y-%m-%d %H:%M")}, ensure_ascii=False, indent=1), encoding="utf-8")
+    ponto.unlink(missing_ok=True)  # terminou: o ponto de controle não serve mais
     print(f"[treino] parâmetros novos salvos em {destino}")
 
 

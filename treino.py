@@ -23,6 +23,7 @@ Ambiente de treino (fica fora do projeto, em %USERPROFILE%\\.tanya-treino):
 """
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -113,6 +114,16 @@ def proxima_versao(tamanho: str) -> str:
     return f"{tamanho}-v{max(feitas, default=1) + 1}"
 
 
+def ponto_de_controle(tamanho: str) -> Path:
+    """Onde o treino em andamento se guarda, para continuar se o PC desligar no meio."""
+    return TREINO / "em_andamento" / f"{tamanho}.pt"
+
+
+def assinatura(caderno: Path, tamanho: str, epocas: float) -> str:
+    """Só dá para continuar um treino se o caderno, o tamanho e as épocas forem os mesmos."""
+    return hashlib.sha256(caderno.read_bytes() + f"|{tamanho}|{float(epocas)}".encode()).hexdigest()
+
+
 def versoes_para_comparar(tamanho: str) -> tuple[str, str]:
     """(anterior, nova) para a prova: a última treinada contra a de antes dela (a v2 contra a original)."""
     nova = int(proxima_versao(tamanho).rsplit("-v", 1)[1]) - 1
@@ -137,7 +148,10 @@ def main() -> None:
     ap.add_argument("--provar", nargs="?", const="4b")
     ap.add_argument("--epocas", type=float, default=3)
     a = ap.parse_args()
-    if a.caderno or a.tudo:
+    tudo_parado = bool(a.tudo) and ponto_de_controle(a.tudo).exists()
+    if tudo_parado:
+        print("[treino] há um treino parado no meio: mantenho o mesmo caderno para continuar de onde parou.")
+    if a.caderno or (a.tudo and not tudo_parado):
         arq, conta = montar_caderno(_achar_cofre())
         print(f"caderno: {arq} -> {conta}")
     if a.treinar or a.tudo:

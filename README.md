@@ -49,6 +49,7 @@ Variáveis:
 | Melhorar o próprio código | "melhora você pra ...": mostra a mudança e só aplica com o seu sim. Desfazer: `--desfazer` | `autoaperfeicoar.py` |
 | Agente de vários passos | depois de agir ela VÊ o resultado e faz o próximo passo sozinha, até terminar (no máx. `TANYA_PASSOS`, padrão 4). Não repete a mesma ação e cada passo segue as regras de liberdade | `assistente.py` |
 | Fábrica de aulas | `python fabrica_aulas.py --fundo 20 --agente 10`: professoras de licença aberta criam aulas de respostas aprofundadas e de tarefas no terminal que RODAM de verdade (só leitura, numa pasta de aula). O `treino.py --caderno` junta tudo, um exemplo por passo | `fabrica_aulas.py` |
+| Aprender com você | "lembra que ..." guarda um fato; "o certo é ..." corrige a última resposta (vale mais no treino). Para digitar: `Escrever-para-a-Tanya.cmd`. A janela do app do Ollama NÃO tem as memórias dela | `assistente.py` |
 | Prova (medir se melhorou) | `python prova.py tanya:4b tanya:4b-v2`: 18 perguntas que se conferem sozinhas (raciocínio, programação com código executado, segurança, agente, conversa). Notas em `Treino/provas/` | `prova.py` |
 | Professoras | IAs abertas e grátis (gpt-oss, Qwen, DeepSeek, GLM) dão nota e corrigem as respostas dela em segundo plano. Nunca respondem por ela | `professoras.py` |
 

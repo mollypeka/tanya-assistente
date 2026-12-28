@@ -301,6 +301,45 @@ def aprender(novos: list[str]) -> None:
             print(f"  [cérebro] aprendi: {f}")
 
 
+# Ensinar na hora: não depende de o cérebro "decidir" anotar.
+LEMBRA = re.compile(r"^\s*(?:tanya\b[,!:]?\s*)?(?:lembr[ae](?:-se)?|guard[ae]|anot[ae]|aprend[ae]|grav[ae])"
+                    r"(?:\s+a[íi])?(?:\s+(?:que|de que|isso:?)\s+|\s*:\s*)(.+)", re.I | re.S)
+CORRIGE = re.compile(r"^\s*(?:tanya\b[,!:]?\s*)?(?:(?:t[áa]\s+)?errad[oa][,.!:]|(?:n[ãa]o,?\s+)?o certo [ée]:?|"
+                     r"corrig[ea]:|corre[çc][ãa]o:)\s*(.+)", re.I | re.S)
+
+
+def corrigir_ultima_aula(certo: str) -> bool:
+    """Grava a resposta certa na última conversa dela: é o que mais vale no treino."""
+    arq = COFRE / "Aprendizado" / "aulas.jsonl"
+    linhas = arq.read_text(encoding="utf-8").splitlines() if arq.exists() else []
+    for i in range(len(linhas) - 1, -1, -1):
+        try:
+            aula = json.loads(linhas[i])
+        except ValueError:
+            continue
+        if aula.get("quem") == "tanya":
+            aula["correcao"] = certo
+            linhas[i] = json.dumps(aula, ensure_ascii=False)
+            arq.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+            return True
+    return False
+
+
+def ensinar(fala: str) -> str | None:
+    """"lembra que ..." guarda um fato; "o certo é ..." corrige a última resposta. None: é conversa normal."""
+    if fala.rstrip().endswith("?"):
+        return None
+    m = LEMBRA.match(fala)
+    if m:
+        fato = " ".join(m.group(1).split()).rstrip(".")
+        aprender([f"O Comandante pediu para lembrar: {fato}"])
+        return f"Guardado, Comandante: {fato}."
+    m = CORRIGE.match(fala)
+    if m and corrigir_ultima_aula(m.group(1).strip()):
+        return "Anotei a resposta certa. No próximo treino eu aprendo de vez."
+    return None
+
+
 def esquecer_comandante() -> None:
     """Não apaga de vez: guarda uma cópia em Lixeira/ (dá para recuperar)."""
     cmd = COFRE / "Comandante.md"
@@ -933,6 +972,12 @@ def pensar(fala: str, de_ferramenta: bool = False) -> str:
     global trocas, recados_no_prompt
     if url_cerebro():
         return pensar_cerebro(fala)
+    aprendido = None if de_ferramenta else ensinar(fala)
+    if aprendido:
+        historico_compat.extend([{"role": "user", "content": fala}, {"role": "assistant", "content": aprendido}])
+        anotar_diario(fala, aprendido)
+        mente.guardar_em_segundo_plano(COFRE, "conversa", APARELHO)
+        return aprendido
     if max(len(historico), len(historico_compat)) > MAX_MENSAGENS:
         refletir()
         nova_conversa()

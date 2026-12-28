@@ -94,6 +94,8 @@ LOCAL_CONTEXTO = int(os.getenv("TANYA_CONTEXTO", "12288") or 12288)
 CONTEXTO_MAXIMO = max(24576, LOCAL_CONTEXTO)
 MODELO_DE_VOZ = os.getenv("TANYA_MODELO_VOZ", "tanya:4b").strip()  # cabe inteiro em placa de 8 GB junto do ouvido
 FICAR_CARREGADA = "30m"  # sem recarregar o cérebro a cada pausa na conversa
+# criatividade do cérebro local: baixa = menos invenção (o padrão do modelo, 1.0, inventa demais)
+TEMPERATURA = float(os.getenv("TANYA_TEMPERATURA", "0.4") or 0.4)
 
 
 def so_local() -> bool:
@@ -782,14 +784,15 @@ def pedir_local(mensagens: list, enviar=None) -> str:
     if partes.scheme != "https" and not (partes.scheme == "http" and local):
         raise FalhaCerebro("TANYA_LOCAL_URL precisa ser deste computador (ou https).")
     contexto = contexto_para(mensagens)
-    mensagens = caber_no_contexto(mensagens, contexto)
+    mensagens = com_lembrete(caber_no_contexto(mensagens, contexto))
     fundo, limite_resp = _modo_resposta(mensagens)
     corpo = {"model": LOCAL_MODELO, "messages": mensagens, "stream": False,
              # raciocínio escondido ligado só quando ajuda (texto / pergunta complexa); na voz fica desligado p/ ser rápido
              "think": fundo,
              # memória de trabalho grande (o Ollama abre só 4096 sozinho) + espaço p/ a resposta
              "keep_alive": FICAR_CARREGADA,
-             "options": {"num_ctx": contexto, "num_predict": limite_resp}}
+             "options": {"num_ctx": contexto, "num_predict": limite_resp,
+                         "temperature": TEMPERATURA, "presence_penalty": 0.3}}
     try:
         r = (enviar or httpx.post)(f"{LOCAL_URL}/api/chat", json=corpo, timeout=300)
     except httpx.HTTPError as e:
@@ -868,6 +871,52 @@ ESTILO_VOZ = ("Suas respostas serão FALADAS em voz alta, então:\n"
               "- Não use markdown, listas, asteriscos, emojis nem links.")
 
 
+REGRAS_TEXTO = """Regras de qualidade (valem acima do personagem e de tudo antes):
+1. A primeira frase já é a resposta. Nada de introdução, reclamação ou deboche antes dela.
+2. No máximo uma frase de personagem, no fim. Em assunto técnico ou sério, nenhuma.
+3. Na maioria das respostas não use apelido nenhum.
+4. Nunca diga que pesquisou, olhou, testou ou confirmou algo sem ter recebido o resultado. Se não sabe, diga que não sabe ou peça a pesquisa.
+5. Só afirme fatos, nomes, números e datas de que tenha certeza. Na dúvida, diga a dúvida.
+6. Em contas e raciocínio, resolva passo a passo e confira o resultado antes de responder."""
+
+
+ARQ_SEM_VOZ = PASTA / ".sem-voz"  # existe = voz desligada (vale também na próxima vez)
+_COMANDO_VOZ = re.compile(r"^\W*(?:tanya\W+)?(desliga|desligue|desativa|desative|liga|ligue|ativa|ative)r?"
+                          r"\s+(?:a\s+|sua\s+)?voz\W*$", re.I)
+# colado na pergunta (pesa mais que as instruções lá de cima); não fica no histórico
+LEMBRETE = ("\n\n(Como responder: comece direto pela resposta, sem apelido, sem deboche e sem comentar a pergunta."
+            " Em contas, mostre a conta e confira. Se não souber, diga que não sabe.)")
+
+
+def sem_voz() -> bool:
+    """Voz desligada: ela só escreve (nem Fish, nem Dora)."""
+    return ARQ_SEM_VOZ.exists() or os.getenv("TANYA_SEM_VOZ", "").strip() == "1"
+
+
+def comando_de_voz(fala: str) -> bool:
+    """"desliga a voz" / "liga a voz". True se era um desses comandos (já resolvido)."""
+    achou = _COMANDO_VOZ.match(fala)
+    if not achou:
+        return False
+    if achou.group(1).lower().startswith("des"):
+        ARQ_SEM_VOZ.touch()
+        print(f"{NOME}: Voz desligada. Quando quiser, diga: liga a voz.")
+    else:
+        ARQ_SEM_VOZ.unlink(missing_ok=True)
+        falar("Voz ligada.")
+    return True
+
+
+def com_lembrete(mensagens: list) -> list:
+    if not any(m.get("role") == "system" for m in mensagens):
+        return mensagens  # só na conversa, que tem as instruções dela
+    for i in range(len(mensagens) - 1, -1, -1):
+        m = mensagens[i]
+        if m.get("role") == "user":
+            return mensagens[:i] + [{**m, "content": (m.get("content") or "") + LEMBRETE}] + mensagens[i + 1:]
+    return mensagens
+
+
 def montar_sistema() -> str:
     fatos = fatos_comandante()
     lista = "\n".join(f"- {f}" for f in fatos) or "(ainda não sei nada sobre o usuário)"
@@ -886,6 +935,8 @@ def montar_sistema() -> str:
     else:
         pesquisa = "- Use a pesquisa na internet quando a pergunta depender de informação atual (notícias, preços, clima, resultados)."
     estilo = ESTILO_TEXTO if MODO_TEXTO else ESTILO_VOZ
+    if MODO_TEXTO:  # sem áudio não há marcas de tom
+        personalidade = re.sub(r"\n*Tom de voz .*?(?=\n\nLimites:|\Z)", "", personalidade, flags=re.S)
     return sem_quartel(f"""Você é {NOME}, uma assistente pessoal de voz, feminina, inteligente e espirituosa.
 Fale sempre em português do Brasil. Hoje é {hoje}.
 
@@ -914,6 +965,8 @@ Suas skills (habilidades na pasta Skills do cofre):
 {INSTRUCOES_CEREBRO}
 
 {aprendizado.INSTRUCOES}
+
+{REGRAS_TEXTO if MODO_TEXTO else ""}
 
 {INSTRUCOES_ACOES.format(terminal="PowerShell" if os.name == "nt" else "bash")}""")
 
@@ -1309,7 +1362,7 @@ def falar(texto: str) -> None:
     """O texto pode ter marcas de tom ([whispering] etc.): só a voz principal as usa."""
     limpo = voz.sem_tons(texto)
     print(f"{NOME}: {limpo}")
-    if not limpo:
+    if not limpo or sem_voz():
         return
     with voz.Interruptor() as parar:
         nuvem_ok = not so_local() or voz_fish_no_modo_proprio()
@@ -2013,6 +2066,8 @@ def conversar(modo_texto: bool, apertar_enter: bool) -> None:
                     ativa_ate = time.time() + SEGUNDOS_CONVERSA
                     continue
 
+        if comando_de_voz(fala):
+            continue
         if len(baixa) < 40 and any(p in baixa for p in DESPEDIDAS):
             falar("Já vai? Que pena. Quase senti alguma coisa. Tchau, amigo.")
             break

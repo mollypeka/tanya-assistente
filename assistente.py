@@ -773,8 +773,60 @@ def preaquecer() -> None:
     threading.Thread(target=carregar, daemon=True).start()
 
 
+# Kimi (pesos abertos) num servidor: opcional, só com TANYA_KIMI=1 e a chave NVIDIA_API_KEY.
+KIMI_URL = os.getenv("TANYA_KIMI_URL", "https://integrate.api.nvidia.com/v1").strip().rstrip("/")
+KIMI_MODELO = os.getenv("TANYA_KIMI_MODELO", "moonshotai/kimi-k3.1-pro").strip()
+
+
+def kimi_ligado() -> bool:
+    return os.getenv("TANYA_KIMI", "").strip() == "1" and bool(os.getenv("NVIDIA_API_KEY", "").strip())
+
+
+def sem_memoria_pessoal(mensagens: list) -> list:
+    """O que sai do PC: a personalidade e as instruções dela, sem as notas sobre o Fábio nem registros.
+    TANYA_KIMI_MEMORIA=1 manda tudo."""
+    if os.getenv("TANYA_KIMI_MEMORIA", "").strip() == "1":
+        return mensagens
+    saida = []
+    for m in mensagens:
+        if m.get("role") == "system":
+            cabeca = (m.get("content") or "").split("Nota [[Tanya]]")[0].rstrip()
+            m = {**m, "content": f"{cabeca}\n\n{INSTRUCOES_CEREBRO}\n\n{REGRAS_TEXTO}"}
+        saida.append(m)
+    return saida
+
+
+def pedir_kimi(mensagens: list, enviar=None) -> str:
+    import httpx
+
+    if not KIMI_URL.startswith("https://"):
+        raise FalhaCerebro("O endereço do Kimi precisa ser https.")
+    try:
+        r = (enviar or httpx.post)(
+            f"{KIMI_URL}/chat/completions", timeout=180,
+            headers={"Authorization": f"Bearer {os.getenv('NVIDIA_API_KEY', '').strip()}"},
+            json={"model": KIMI_MODELO, "messages": sem_memoria_pessoal(com_lembrete(mensagens)),
+                  "temperature": TEMPERATURA, "max_tokens": 4096})
+    except httpx.HTTPError as e:
+        raise FalhaCerebro(f"o servidor não respondeu ({type(e).__name__})")
+    if r.status_code != 200:
+        raise FalhaCerebro(f"o servidor recusou (erro {r.status_code})")
+    try:
+        texto = r.json()["choices"][0]["message"].get("content") or ""
+    except (ValueError, KeyError, IndexError):
+        texto = ""
+    if not texto.strip():
+        raise FalhaCerebro("o servidor respondeu vazio")
+    return texto
+
+
 def pedir_local(mensagens: list, enviar=None) -> str:
     """Pergunta ao cérebro próprio (Ollama). Só aceita endereço deste aparelho ou https."""
+    if kimi_ligado():
+        try:
+            return pedir_kimi(mensagens, enviar)
+        except FalhaCerebro as e:
+            print(f"  [Kimi] {e}; respondo com o cérebro deste PC.")
     import urllib.parse
 
     import httpx
@@ -2027,6 +2079,8 @@ def conversar(modo_texto: bool, apertar_enter: bool) -> None:
         # o grande só quando ele escolhe digitar; sem microfone continua o rápido (o que cabe na placa)
         LOCAL_MODELO = modelo_para_conversar("--texto" in sys.argv)
         print(f"  [cérebro próprio] usando {LOCAL_MODELO}")
+        if kimi_ligado():
+            print(f"  [Kimi] respondendo com {KIMI_MODELO}, no servidor da NVIDIA. O que você escrever sai deste PC.")
         preaquecer()
     if modo_texto:
         falar("Oi, amigo. Vai digitando, que eu finjo que não estou ocupada.")

@@ -844,6 +844,8 @@ def pedir_motor(mensagens: list, enviar=None) -> str:
         print(f"  [motor] {e}")
         raise FalhaCerebro("Meu motor não ligou. Veja o motor.log.")
     fundo, limite_resp = _modo_resposta(mensagens)
+    # continuando uma tarefa, sem o raciocínio separado ela narra o que pensa na própria resposta
+    fundo = fundo or str(mensagens[-1].get("content", "")).startswith(PEDIDO_CONTINUAR[:30])
     mensagens = com_lembrete(caber_no_contexto(mensagens, motor.CONTEXTO))
     formato = []
     for m in mensagens:  # imagens no formato do motor

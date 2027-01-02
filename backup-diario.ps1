@@ -112,6 +112,15 @@ if ($Pesado) {
     Anotar "Cérebro e ouvido: pulados (grandes e refazíveis). Para incluir, rode com TANYA_BACKUP_PESADO=1"
 }
 
+# Leva o cérebro dela (memória, personalidade, aulas) para a Tanya Pro, se a pasta existir no Drive
+$TanyaPro = Join-Path (Split-Path $Destino) "Tanya-Pro"
+$PyProjeto = Join-Path $Projeto ".venv\Scripts\python.exe"
+if ((Test-Path $TanyaPro) -and (Test-Path $PyProjeto)) {
+    $env:PYTHONIOENCODING = "utf-8"
+    & $PyProjeto (Join-Path $Projeto "cerebro_pro.py") $TanyaPro *>&1 | Add-Content $Log -Encoding utf8
+    Anotar ("Tanya Pro, cérebro: " + $(if ($LASTEXITCODE -eq 0) { "ok" } else { "erro $LASTEXITCODE" }))
+}
+
 # 3b. O que é pesado de baixar, compactado (para não precisar baixar de novo):
 #     o arsenal do terminal (Kali no WSL). Exporta no máximo uma vez por semana.
 function Tem-Distro($nome) {

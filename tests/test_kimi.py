@@ -30,3 +30,17 @@ def test_kimi_nao_leva_as_notas_pessoais(monkeypatch):
     url, kw = enviados[0]
     assert url.startswith("https://integrate.api.nvidia.com/")
     assert "SEGREDO" not in str(kw["json"]) and "Você é Tanya." in kw["json"]["messages"][0]["content"]
+
+
+def test_servidor_proprio_leva_a_memoria(monkeypatch):
+    monkeypatch.setenv("TANYA_PRO_URL", "https://meu.servidor/v1/")
+    enviados = []
+
+    def enviar(url, **kw):
+        enviados.append((url, kw))
+        return Resposta()
+
+    mensagens = [{"role": "system", "content": "Nota [[Tanya]]: MINHA MEMORIA"}, {"role": "user", "content": "oi"}]
+    assert assistente.pedir_local(mensagens, enviar=enviar) == "oi"
+    assert enviados[0][0] == "https://meu.servidor/v1/chat/completions"
+    assert "MINHA MEMORIA" in str(enviados[0][1]["json"])

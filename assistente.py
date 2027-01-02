@@ -796,17 +796,20 @@ def sem_memoria_pessoal(mensagens: list) -> list:
     return saida
 
 
-def pedir_kimi(mensagens: list, enviar=None) -> str:
+def pedir_servidor(url: str, modelo: str, chave: str, mensagens: list, enviar=None) -> str:
+    """Cérebro num servidor com API no formato OpenAI (vLLM, NVIDIA...). Só https ou este aparelho."""
+    import urllib.parse
+
     import httpx
 
-    if not KIMI_URL.startswith("https://"):
-        raise FalhaCerebro("O endereço do Kimi precisa ser https.")
+    partes = urllib.parse.urlsplit(url)
+    if partes.scheme != "https" and not (partes.scheme == "http" and partes.hostname in ("127.0.0.1", "localhost", "::1")):
+        raise FalhaCerebro("O endereço do servidor precisa ser https.")
     try:
         r = (enviar or httpx.post)(
-            f"{KIMI_URL}/chat/completions", timeout=180,
-            headers={"Authorization": f"Bearer {os.getenv('NVIDIA_API_KEY', '').strip()}"},
-            json={"model": KIMI_MODELO, "messages": sem_memoria_pessoal(com_lembrete(mensagens)),
-                  "temperature": TEMPERATURA, "max_tokens": 4096})
+            f"{url}/chat/completions", timeout=180,
+            headers={"Authorization": f"Bearer {chave}"} if chave else {},
+            json={"model": modelo, "messages": mensagens, "temperature": TEMPERATURA, "max_tokens": 4096})
     except httpx.HTTPError as e:
         raise FalhaCerebro(f"o servidor não respondeu ({type(e).__name__})")
     if r.status_code != 200:
@@ -820,11 +823,23 @@ def pedir_kimi(mensagens: list, enviar=None) -> str:
     return texto
 
 
+def pro_url() -> str:
+    """Servidor próprio com a Tanya Pro (TANYA_PRO_URL, ex.: https://meu-servidor/v1)."""
+    return os.getenv("TANYA_PRO_URL", "").strip().rstrip("/")
+
+
 def pedir_local(mensagens: list, enviar=None) -> str:
     """Pergunta ao cérebro próprio (Ollama). Só aceita endereço deste aparelho ou https."""
-    if kimi_ligado():
+    if pro_url():  # servidor dele: vai com a memória inteira, é o cérebro dela
         try:
-            return pedir_kimi(mensagens, enviar)
+            return pedir_servidor(pro_url(), os.getenv("TANYA_PRO_MODELO", "tanya-pro"),
+                                  os.getenv("TANYA_PRO_CHAVE", "").strip(), com_lembrete(mensagens), enviar)
+        except FalhaCerebro as e:
+            print(f"  [Tanya Pro] {e}; respondo com o cérebro deste PC.")
+    if kimi_ligado():  # servidor de terceiros: sem as notas pessoais
+        try:
+            return pedir_servidor(KIMI_URL, KIMI_MODELO, os.getenv("NVIDIA_API_KEY", "").strip(),
+                                  sem_memoria_pessoal(com_lembrete(mensagens)), enviar)
         except FalhaCerebro as e:
             print(f"  [Kimi] {e}; respondo com o cérebro deste PC.")
     import urllib.parse

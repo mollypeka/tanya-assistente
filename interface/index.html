@@ -13,7 +13,8 @@ body{font:13px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--texto);backgroun
 header{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#fff;border-bottom:1px solid var(--borda)}
 .marca{font-size:20px;font-weight:700;letter-spacing:1px;margin-right:auto}
 .marca b{color:var(--roxo)}
-.medidor{border:1px solid var(--borda);border-radius:4px;padding:2px 10px;font-size:11px;font-weight:600;min-width:90px}
+.medidor{border:1px solid var(--borda);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;min-width:92px;display:flex;flex-direction:column}
+.medidor svg{width:100%;height:12px;fill:none;stroke:var(--roxo);stroke-width:1.5}
 nav{display:flex;gap:4px;padding:4px 10px;background:#fff;border-bottom:1px solid var(--borda);align-items:center}
 nav button{border:0;background:none;padding:5px 14px;cursor:pointer;color:var(--texto);border-bottom:2px solid transparent;font:inherit}
 nav button.ativo{color:var(--roxo);border-color:var(--roxo);font-weight:600}
@@ -48,7 +49,26 @@ textarea,input{font:inherit;border:1px solid var(--borda);border-radius:4px;padd
 #abas{display:flex;gap:2px;padding:4px 6px 0;overflow:auto;border-bottom:1px solid var(--borda)}
 #abas button{border:1px solid var(--borda);border-bottom:0;background:#fbfafd;padding:3px 10px;cursor:pointer;border-radius:4px 4px 0 0;white-space:nowrap;font:inherit}
 #abas button.ativo{background:#fff;color:var(--roxo);font-weight:600}
-#codigo{flex:1;border:0;resize:none;white-space:pre;tab-size:4;font-size:13px;border-radius:0}
+#quadro{flex:1;display:flex;min-height:0;font-family:"Cascadia Code",Consolas,monospace;font-size:13px;line-height:20px}
+#numeros{padding:6px 8px;text-align:right;color:var(--fraco);background:#fbfafd;border-right:1px solid var(--borda);overflow:hidden;white-space:pre;min-width:38px}
+#area{position:relative;flex:1;min-width:0}
+#cores,#codigo{position:absolute;inset:0;padding:6px 10px;border:0;white-space:pre;tab-size:4;font:inherit;line-height:20px;letter-spacing:0}
+#cores{overflow:hidden;pointer-events:none}
+#codigo{resize:none;background:transparent;color:transparent;caret-color:var(--texto);overflow:auto;outline:0;border-radius:0}
+#codigo::placeholder{color:var(--fraco)}
+.k{color:#7c22d9;font-weight:600}.s{color:#0a7d4b}.c{color:#8a8498;font-style:italic}.n{color:#b45309}
+footer{display:flex;gap:18px;padding:3px 12px;background:#fff;border-top:1px solid var(--borda);font-size:11px;color:var(--fraco)}
+footer span:last-child{margin-left:auto}
+#inicio{display:none;padding:24px;overflow:auto}
+body.Início main{grid-template-columns:1fr}
+body.Início main>*{display:none}
+body.Início #inicio{display:flex!important;flex-direction:column;align-items:center;gap:12px}
+#inicio img{width:180px}
+#inicio .cartoes{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+#mic.gravando{background:#d92253;border-color:#d92253;color:#fff}
+#anexado{font-size:12px;color:var(--roxo);padding:0 10px}
+.linha{display:flex;gap:8px;align-items:center;border:1px solid var(--borda);border-radius:6px;padding:6px 10px}
+.linha span{margin-right:auto}
 #terminal{flex:1}
 #saida{flex:1;overflow:auto;padding:8px 10px;white-space:pre-wrap;font-size:12px}
 #cmd{flex:1}
@@ -65,7 +85,7 @@ body.Arquivos #lista,body.Automações #autom{display:flex!important;flex-direct
 <body class="Código">
 <header><div class="marca"><b>✦</b> TÂNIA</div><div id="medidores" style="display:flex;gap:6px"></div></header>
 <nav>
-  <button data-a="Conversa">Conversa</button><button data-a="Código" class="ativo">Código</button>
+  <button data-a="Início">Início</button><button data-a="Conversa">Conversa</button><button data-a="Código" class="ativo">Código</button>
   <button data-a="Arquivos">Arquivos</button><button data-a="Automações">Automações</button>
   <span id="situacao">ligando…</span>
 </nav>
@@ -74,19 +94,21 @@ body.Arquivos #lista,body.Automações #autom{display:flex!important;flex-direct
     <h2><span>✦ Tânia.exe</span><button class="b" id="voz">voz</button></h2>
     <div id="avatar"><img id="rosto" src="rostos/dormindo.png" alt="rosto da Tânia"></div>
     <div id="legenda"></div>
+    <h2 style="border-top:1px solid var(--borda)"><span>☺ Reações</span></h2>
     <div id="reacoes"></div>
   </section>
   <section>
     <h2><span>Conversa</span></h2>
     <div id="chat"></div>
     <div id="pergunta"><div id="ptexto"></div><button class="b p" id="sim">Sim, pode</button> <button class="b" id="nao">Não</button></div>
-    <form id="envio"><textarea id="fala" placeholder="Peça algo à Tânia…"></textarea><button class="b p">➤</button></form>
+    <div id="anexado"></div>
+    <form id="envio"><input type="file" id="arquivo" hidden><button type="button" class="b" id="clipe" title="Anexar arquivo de texto">📎</button><button type="button" class="b" id="mic" title="Falar">🎤</button><textarea id="fala" placeholder="Peça algo à Tânia…"></textarea><button class="b p">➤</button></form>
   </section>
   <div id="direita">
     <section id="editor">
       <h2><span>&lt;/&gt; Editor de código</span><button class="b" id="novo">+ novo</button><button class="b" id="salvar">Salvar</button><button class="b p" id="rodar">▶ Executar</button></h2>
       <div id="abas"></div>
-      <textarea id="codigo" spellcheck="false" placeholder="Crie um arquivo em + novo"></textarea>
+      <div id="quadro"><div id="numeros">1</div><div id="area"><pre id="cores"></pre><textarea id="codigo" spellcheck="false" wrap="off" placeholder="Crie um arquivo em + novo"></textarea></div></div>
     </section>
     <section id="terminal">
       <h2><span>Terminal</span><button class="b" id="limpar">limpar</button></h2>
@@ -95,8 +117,14 @@ body.Arquivos #lista,body.Automações #autom{display:flex!important;flex-direct
     </section>
   </div>
   <section id="lista"></section>
-  <section id="autom"><b>Automações</b><div>Ainda não montei esta parte. Diga o que você quer que ela faça sozinha.</div></section>
+  <section id="autom"><b>Automações</b>
+    <div>De tempos em tempos, a Tânia recebe o pedido como se fosse você. Funciona com a janela aberta.</div>
+    <form id="aform" style="border:0;padding:0"><input id="apedido" placeholder="O que ela deve fazer?" style="flex:1"><input id="aminutos" type="number" min="1" value="60" style="width:80px"><span style="align-self:center">min</span><button class="b p">Criar</button></form>
+    <div id="alista" style="display:flex;flex-direction:column;gap:6px"></div>
+  </section>
+  <section id="inicio"><img src="rostos/piscando.png" alt=""><h1>Oi, Fábio</h1><div id="resumo"></div><div class="cartoes"><button class="b p" data-ir="Conversa">Conversar</button><button class="b" data-ir="Código">Programar</button><button class="b" data-ir="Arquivos">Ver arquivos</button><button class="b" data-ir="Automações">Automações</button></div></section>
 </main>
+<footer><span id="ramo"></span><span id="py"></span><span>UTF-8</span><span id="online">● Sistema online</span></footer>
 <script>
 const $ = id => document.getElementById(id);
 const token = location.hash.slice(1) || sessionStorage.tanya || "";
@@ -113,6 +141,29 @@ async function api(caminho, corpo = {}) {
 const el = (tag, texto, classe) => { const e = document.createElement(tag); if (texto) e.textContent = texto; if (classe) e.className = classe; return e; };
 function rosto(nome) { $("rosto").src = `rostos/${nome}.png`; document.querySelectorAll("#reacoes img").forEach(i => i.classList.toggle("ativo", i.title === nome)); }
 for (const n of ROSTOS) { const i = el("img"); i.src = `rostos/${n}.png`; i.title = n; i.onclick = () => { fixo = Date.now() + 4000; rosto(n); $("legenda").textContent = n; }; $("reacoes").append(i); }
+const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const PEDACOS = /(#.*)|("""[\s\S]*?"""|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")|\b(and|as|assert|async|await|break|class|continue|def|del|elif|else|except|False|finally|for|from|global|if|import|in|is|lambda|None|not|or|pass|raise|return|True|try|while|with|yield|const|let|function)\b|\b(\d+(?:\.\d+)?)\b/g;
+function colorir() {
+  const t = $("codigo").value;
+  let saida = "", fim = 0;
+  for (const m of t.matchAll(PEDACOS)) {
+    const classe = m[1] ? "c" : m[2] ? "s" : m[3] ? "k" : "n";
+    saida += esc(t.slice(fim, m.index)) + `<span class="${classe}">${esc(m[0])}</span>`;
+    fim = m.index + m[0].length;
+  }
+  $("cores").innerHTML = saida + esc(t.slice(fim)) + "\n";
+  $("numeros").textContent = t.split("\n").map((_, i) => i + 1).join("\n");
+  rolar();
+}
+function rolar() { $("cores").scrollTop = $("numeros").scrollTop = $("codigo").scrollTop; $("cores").scrollLeft = $("codigo").scrollLeft; }
+const historia = {};
+function medidor(nome, valor) {
+  const [a, b] = valor.split("/").map(parseFloat);
+  const h = historia[nome] = [...(historia[nome] || []), Math.min(100, b ? a / b * 100 : a)].slice(-30);
+  const d = el("div", `${nome} ${valor}`, "medidor");
+  d.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 58 12" preserveAspectRatio="none"><polyline points="${h.map((v, i) => `${i * 2},${11 - v / 10}`).join(" ")}"/></svg>`);
+  return d;
+}
 function escrever(texto) { const s = $("saida"); s.textContent += texto + "\n"; s.scrollTop = s.scrollHeight; }
 
 function mensagem(e) {
@@ -125,7 +176,7 @@ function mensagem(e) {
       if (i % 2 === 0) return d.append(parte.trim());
       const codigo = parte.replace(/^[\w+-]*\n/, "");
       const b = el("button", "abrir no editor", "b");
-      b.onclick = () => { if (!aberto) aberto = "da_tania.py"; $("codigo").value = codigo; salvar(); };
+      b.onclick = () => { if (!aberto) aberto = "da_tania.py"; $("codigo").value = codigo; colorir(); salvar(); };
       d.append(el("pre", codigo), b);
     });
   }
@@ -136,18 +187,19 @@ async function olhar() {
   try {
     const d = await api("estado", {desde: visto});
     d.eventos.forEach(mensagem); visto += d.eventos.length;
-    $("medidores").replaceChildren(...Object.entries(d.medidores).map(([k, v]) => el("div", `${k} ${v}`, "medidor")));
+    $("medidores").replaceChildren(...Object.entries(d.medidores).map(([k, v]) => medidor(k, v)));
+    $("online").textContent = "● Sistema online";
     $("situacao").textContent = d.fase;
     $("voz").textContent = d.voz ? "🔊 voz ligada" : "🔇 voz desligada"; $("voz").dataset.v = d.voz ? 1 : "";
     $("avatar").classList.toggle("falando", d.fase === "falando");
     $("pergunta").style.display = d.pergunta ? "block" : "none"; $("ptexto").textContent = d.pergunta || "";
     if (d.fase !== "pronta" || d.eventos.length) ultima = Date.now();
-    if (Date.now() > fixo) {
+    if (Date.now() > fixo && !gravador) {
       const parada = Date.now() - ultima;
       const nome = d.fase !== "pronta" ? d.rosto : parada > 600000 ? "dormindo" : parada > 180000 ? "entediada" : d.rosto;
       rosto(nome); $("legenda").textContent = d.fase === "pronta" ? nome : d.fase + "…";
     }
-  } catch (e) { $("situacao").textContent = "sem ligação: " + e.message; }
+  } catch (e) { $("situacao").textContent = "sem ligação: " + e.message; $("online").textContent = "○ Desligada"; }
   setTimeout(olhar, 900);
 }
 
@@ -156,21 +208,71 @@ async function listar() {
   $("abas").replaceChildren(...arquivos.map(n => { const b = el("button", n, n === aberto ? "ativo" : ""); b.onclick = () => abrir(n); return b; }));
   $("lista").replaceChildren(el("b", "Arquivos da Oficina"), ...arquivos.map(n => { const b = el("button", n, "b"); b.onclick = () => { aba("Código"); abrir(n); }; return b; }));
 }
-async function abrir(nome) { $("codigo").value = (await api("ler", {nome})).texto; aberto = nome; listar(); }
+async function abrir(nome) { $("codigo").value = (await api("ler", {nome})).texto; aberto = nome; colorir(); listar(); }
 async function salvar() {
   if (!aberto) return false;
   try { await api("salvar", {nome: aberto, texto: $("codigo").value}); await listar(); return true; }
   catch (e) { escrever(e.message); return false; }
 }
-function aba(a) { document.body.className = a; document.querySelectorAll("nav button").forEach(b => b.classList.toggle("ativo", b.dataset.a === a)); if (a === "Arquivos") listar(); }
+function aba(a) { document.body.className = a; document.querySelectorAll("nav button").forEach(b => b.classList.toggle("ativo", b.dataset.a === a)); if (a === "Arquivos") listar(); if (a === "Automações") automacoes(); if (a === "Início") inicio(); }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => aba(b.dataset.a));
 
-$("envio").onsubmit = e => { e.preventDefault(); const texto = $("fala").value.trim(); if (texto) { api("falar", {texto}); $("fala").value = ""; } };
+let anexo = null, gravador = null;
+$("envio").onsubmit = e => {
+  e.preventDefault(); const texto = $("fala").value.trim();
+  if (!texto && !anexo) return;
+  api("falar", {texto, anexo}); $("fala").value = ""; anexo = null; $("anexado").textContent = "";
+};
+$("clipe").onclick = () => $("arquivo").click();
+$("arquivo").onchange = async () => {
+  const f = $("arquivo").files[0]; if (!f) return;
+  if (f.size > 200000) return escrever("Anexo grande demais (máximo 200 KB de texto).");
+  anexo = {nome: f.name, conteudo: await f.text()}; $("anexado").textContent = "📎 " + f.name; $("arquivo").value = "";
+};
+// microfone: grava aqui, manda o som para o ouvido dela (Whisper, neste PC)
+$("mic").onclick = async () => {
+  if (gravador) return gravador.stop();
+  try {
+    const som = await navigator.mediaDevices.getUserMedia({audio: true});
+    const partes = [], r = new MediaRecorder(som);
+    r.ondataavailable = e => partes.push(e.data);
+    r.onstop = async () => {
+      clearTimeout(limite); som.getTracks().forEach(t => t.stop()); gravador = null; $("mic").classList.remove("gravando");
+      $("legenda").textContent = "entendendo…";
+      const ctx = new AudioContext({sampleRate: 16000});
+      const amostras = (await ctx.decodeAudioData(await new Blob(partes).arrayBuffer())).getChannelData(0); ctx.close();
+      const pcm = new Int16Array(amostras.length); amostras.forEach((v, i) => pcm[i] = Math.max(-1, Math.min(1, v)) * 32767);
+      const bytes = new Uint8Array(pcm.buffer); let binario = "";
+      for (let i = 0; i < bytes.length; i += 32768) binario += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      const d = await api("ouvir", {audio: btoa(binario)});
+      if (d.texto) api("falar", {texto: d.texto}); else escrever(d.erro_ouvido || "Não ouvi nada.");
+    };
+    const limite = setTimeout(() => r.stop(), 60000);
+    gravador = r; r.start(); $("mic").classList.add("gravando"); rosto("curiosa"); $("legenda").textContent = "ouvindo… (clique de novo para enviar)";
+  } catch (e) { escrever("Sem microfone: " + e.message); }
+};
+async function automacoes(corpo = {}) {
+  const {automacoes: lista} = await api("automacoes", corpo);
+  $("alista").replaceChildren(...lista.map((a, i) => {
+    const d = el("div", "", "linha"), b = el("button", "apagar", "b");
+    b.onclick = () => automacoes({apagar: i});
+    d.append(el("span", a.pedido), el("small", `a cada ${a.minutos} min`), b); return d;
+  }));
+}
+$("aform").onsubmit = e => { e.preventDefault(); const pedido = $("apedido").value.trim(); if (!pedido) return; automacoes({pedido, minutos: +$("aminutos").value || 60}); $("apedido").value = ""; };
+async function inicio() {
+  const s = await api("sobre"), {arquivos} = await api("arquivos"), {automacoes: a} = await api("automacoes");
+  $("resumo").textContent = `${s.memoria} notas na memória · ${arquivos.length} arquivos na Oficina · ${a.length} automações`;
+}
+document.querySelectorAll("[data-ir]").forEach(b => b.onclick = () => aba(b.dataset.ir));
+api("sobre").then(s => { $("ramo").textContent = "⑂ " + s.ramo; $("py").textContent = "🐍 Python " + s.python; });
+$("codigo").oninput = colorir; $("codigo").onscroll = rolar;
+$("codigo").onkeydown = e => { if (e.key === "Tab") { e.preventDefault(); $("codigo").setRangeText("    ", $("codigo").selectionStart, $("codigo").selectionEnd, "end"); colorir(); } };
 $("fala").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("envio").requestSubmit(); } };
 $("sim").onclick = () => api("responder", {sim: true});
 $("nao").onclick = () => api("responder", {sim: false});
 $("voz").onclick = () => api("voz", {ligada: !$("voz").dataset.v});
-$("novo").onclick = () => { const n = prompt("Nome do arquivo:", "main.py"); if (n) { aberto = n; $("codigo").value = ""; salvar(); } };
+$("novo").onclick = () => { const n = prompt("Nome do arquivo:", "main.py"); if (n) { aberto = n; $("codigo").value = ""; colorir(); salvar(); } };
 $("salvar").onclick = salvar;
 $("rodar").onclick = async () => { if (!await salvar()) return; escrever(`$ python ${aberto}`); escrever((await api("rodar", {nome: aberto})).saida); };
 $("limpar").onclick = () => $("saida").textContent = "";

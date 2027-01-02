@@ -1972,9 +1972,11 @@ def executar_acoes_pendentes() -> None:
         feitos, falas = [], []
         while acoes_pendentes:
             tipo, valor = acoes_pendentes.pop(0)
-            if (tipo, valor) in feitas:  # não fica em círculo repetindo a mesma coisa
+            # comando e terminal com o mesmo texto são a mesma coisa feita duas vezes
+            marca = ("comando" if tipo == "terminal" else tipo, valor)
+            if marca in feitas:  # não fica em círculo repetindo a mesma coisa
                 continue
-            feitas.add((tipo, valor))
+            feitas.add(marca)
             try:
                 if tipo in SEM_VOLTA:
                     falas.append(executar_acao(tipo, valor))

@@ -5,6 +5,7 @@
 
 Só atende este computador (127.0.0.1); toda chamada exige o código gerado ao abrir.
 """
+import base64
 import json
 import os
 import queue
@@ -161,19 +162,82 @@ def executar(comando: list, limite: int = 60) -> str:
     return ((r.stdout + r.stderr).strip() or f"(sem saída, código {r.returncode})")[-6000:]
 
 
+def ler_automacoes() -> list:
+    try:
+        return json.loads((OFICINA / ".automacoes.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def gravar_automacoes(lista: list) -> None:
+    (OFICINA / ".automacoes.json").write_text(json.dumps(lista, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def rodar_automacoes(agora: float) -> None:
+    """Na hora marcada, o pedido entra na conversa como se ele tivesse escrito."""
+    lista = ler_automacoes()
+    for a in lista:
+        if agora >= a["proxima"]:
+            a["proxima"] = agora + a["minutos"] * 60
+            emitir("acao", f"automação: {a['pedido'][:80]}")
+            pedidos.put(a["pedido"])
+            gravar_automacoes(lista)
+
+
+def relogio() -> None:
+    while True:
+        time.sleep(15)
+        if estado["fase"] == "pronta":
+            rodar_automacoes(time.time())
+
+
+def ramo_git() -> str:
+    try:
+        return (RAIZ / ".git" / "HEAD").read_text(encoding="utf-8").strip().rsplit("/", 1)[-1]
+    except OSError:
+        return "-"
+
+
 def acao_da_tela(caminho: str, d: dict) -> dict:
     if caminho == "/api/falar":
         texto = str(d.get("texto", "")).strip()[:20000]
-        if texto:
-            emitir("voce", texto)
+        anexo = d.get("anexo") or {}
+        if texto or anexo:
+            nome = str(anexo.get("nome", ""))[:80]
+            emitir("voce", texto + (f"\n📎 {nome}" if anexo else ""))
+            if anexo:
+                texto = (f"{texto or 'Olhe este arquivo.'}\n\nArquivo anexado, {nome}:\n"
+                         f"{str(anexo.get('conteudo', ''))[:15000]}")
             pedidos.put(texto)
+    elif caminho == "/api/ouvir":
+        audio = base64.b64decode(str(d.get("audio", "")), validate=True)
+        try:
+            return {"texto": assistente.transcrever_local(audio).strip()}
+        except Exception as e:
+            print(f"  [ouvido] {e}")
+            return {"texto": "", "erro_ouvido": "Não consegui transcrever o áudio."}
+    elif caminho == "/api/automacoes":
+        lista = ler_automacoes()
+        if d.get("pedido"):
+            minutos = max(1, min(int(d.get("minutos", 60)), 10080))
+            lista.append({"pedido": str(d["pedido"])[:500], "minutos": minutos,
+                          "proxima": time.time() + minutos * 60})
+            gravar_automacoes(lista)
+        elif isinstance(d.get("apagar"), int) and 0 <= d["apagar"] < len(lista):
+            del lista[d["apagar"]]
+            gravar_automacoes(lista)
+        return {"automacoes": lista}
+    elif caminho == "/api/sobre":
+        return {"ramo": ramo_git(), "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+                "memoria": sum(1 for _ in assistente.COFRE.rglob("*.md"))}
     elif caminho == "/api/responder":
         _resposta["sim"] = d.get("sim") is True
         _respondeu.set()
     elif caminho == "/api/voz":
         assistente.comando_de_voz("liga a voz" if d.get("ligada") else "desliga a voz")
     elif caminho == "/api/arquivos":
-        return {"arquivos": sorted(a.name for a in OFICINA.iterdir() if a.is_file())}
+        return {"arquivos": sorted(a.name for a in OFICINA.iterdir()
+                                    if a.is_file() and not a.name.startswith("."))}
     elif caminho == "/api/ler":
         return {"texto": arquivo(d.get("nome")).read_text(encoding="utf-8", errors="replace")}
     elif caminho == "/api/salvar":
@@ -222,7 +286,7 @@ class Servidor(BaseHTTPRequestHandler):
         if not self._casa() or not secrets.compare_digest(self.headers.get("X-Tanya", ""), TOKEN):
             return self._enviar(b"{}", codigo=403)
         try:
-            d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 2_000_000)) or b"{}")
+            d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 8_000_000)) or b"{}")
             if self.path == "/api/estado":
                 r = {**estado, "eventos": eventos[int(d.get("desde", 0)):], "medidores": medidores(),
                      "voz": not assistente.sem_voz()}
@@ -248,6 +312,7 @@ def main() -> None:
     servidor = ThreadingHTTPServer(("127.0.0.1", int(os.getenv("TANYA_PORTA", "0") or 0)), Servidor)
     endereco = f"http://127.0.0.1:{servidor.server_address[1]}/#{TOKEN}"
     threading.Thread(target=trabalhar, daemon=True).start()
+    threading.Thread(target=relogio, daemon=True).start()
     if "--sem-janela" in sys.argv:
         print(endereco, flush=True)
     else:

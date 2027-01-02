@@ -53,3 +53,16 @@ def test_rosto_segue_a_resposta():
     assert app.rosto_para("Deu certo, os testes passaram!") == "orgulhosa"
     assert app.rosto_para("kkkk boa") == "rindo"
     assert app.rosto_para("Tá.") == "feliz"
+
+
+def test_automacao_roda_na_hora(monkeypatch, tmp_path):
+    monkeypatch.setattr(app, "OFICINA", tmp_path)
+    monkeypatch.setattr(app, "pedidos", app.queue.Queue())
+    lista = app.acao_da_tela("/api/automacoes", {"pedido": "me lembra da água", "minutos": 30})["automacoes"]
+    assert lista[0]["minutos"] == 30
+    app.rodar_automacoes(lista[0]["proxima"] - 1)
+    assert app.pedidos.empty()
+    app.rodar_automacoes(lista[0]["proxima"] + 1)
+    assert app.pedidos.get_nowait() == "me lembra da água"
+    assert app.acao_da_tela("/api/arquivos", {}) == {"arquivos": []}
+    assert app.acao_da_tela("/api/automacoes", {"apagar": 0}) == {"automacoes": []}

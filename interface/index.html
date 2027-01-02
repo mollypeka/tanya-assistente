@@ -26,12 +26,19 @@ h2{font-size:12px;padding:6px 10px;border-bottom:1px solid var(--borda);backgrou
 h2 span{margin-right:auto}
 button.b{border:1px solid var(--borda);background:#fff;border-radius:4px;padding:3px 10px;cursor:pointer;font:inherit}
 button.p{background:var(--roxo);border-color:var(--roxo);color:#fff}
-#avatar{margin:8px;border:2px solid var(--roxo);border-radius:4px;background:#fff;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
-#avatar img{max-width:100%;max-height:100%;object-fit:contain}
+#avatar{margin:8px;border:2px solid var(--roxo);border-radius:4px;background:#fff;flex:none;aspect-ratio:4/5;max-height:55vh;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#avatar img{width:100%;height:100%;object-fit:contain}
 #avatar.falando img{animation:fala .45s infinite alternate}
 @keyframes fala{to{transform:translateY(-4px)}}
-#legenda{text-align:center;color:var(--roxo);font-size:12px;padding:0 0 6px}
-#reacoes{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding:8px;max-height:150px;overflow:auto;border-top:1px solid var(--borda)}
+#barra{display:flex;align-items:center;gap:8px;margin:0 8px 8px;padding:3px 8px;border:1px solid var(--borda);border-radius:4px}
+#ondas{flex:1;display:flex;align-items:center;gap:2px;height:16px;overflow:hidden}
+#ondas i{width:2px;flex:none;background:var(--roxo);height:var(--h)}
+body.mexendo #ondas i{animation:onda .6s infinite alternate;animation-delay:var(--d)}
+@keyframes onda{to{height:2px}}
+#legenda{color:var(--roxo);font-size:12px;white-space:nowrap}
+#pausa{padding:1px 7px;color:var(--roxo)}
+body.parada #avatar img{animation:none;width:100%;height:100%;object-fit:cover;object-position:46% 50%}
+#reacoes{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding:8px;flex:1;min-height:0;align-content:start;overflow:auto;border-top:1px solid var(--borda)}
 #reacoes img{width:100%;border:1px solid var(--borda);border-radius:3px;cursor:pointer}
 #reacoes img.ativo{border:2px solid var(--roxo)}
 #chat{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
@@ -93,7 +100,7 @@ body.Arquivos #lista,body.Automações #autom{display:flex!important;flex-direct
   <section>
     <h2><span>✦ Tânia.exe</span><button class="b" id="voz">voz</button></h2>
     <div id="avatar"><img id="rosto" src="rostos/dormindo.png" alt="rosto da Tânia"></div>
-    <div id="legenda"></div>
+    <div id="barra"><div id="ondas"></div><span id="legenda"></span><button class="b" id="pausa" title="Cortar a animação">⏸</button></div>
     <h2 style="border-top:1px solid var(--borda)"><span>☺ Reações</span></h2>
     <div id="reacoes"></div>
   </section>
@@ -139,7 +146,17 @@ async function api(caminho, corpo = {}) {
   return d;
 }
 const el = (tag, texto, classe) => { const e = document.createElement(tag); if (texto) e.textContent = texto; if (classe) e.className = classe; return e; };
-function rosto(nome) { $("rosto").src = `rostos/${nome}.png`; document.querySelectorAll("#reacoes img").forEach(i => i.classList.toggle("ativo", i.title === nome)); }
+// animação cortada: fica a arte grande, parada (vale também na próxima vez)
+let parada = localStorage.parada === "1", atual = "dormindo";
+for (let i = 0; i < 34; i++) { const o = el("i"); o.style.setProperty("--h", `${3 + (i * 7) % 12}px`); o.style.setProperty("--d", `${-(i % 7) / 10}s`); $("ondas").append(o); }
+function animacao() {
+  document.body.classList.toggle("parada", parada);
+  $("pausa").textContent = parada ? "▶" : "⏸"; $("pausa").title = parada ? "Ligar a animação" : "Cortar a animação";
+  if (parada) document.body.classList.remove("mexendo");
+  rosto(atual);
+}
+$("pausa").onclick = () => { parada = !parada; localStorage.parada = parada ? "1" : ""; animacao(); };
+function rosto(nome) { atual = nome; const src = `rostos/${parada ? "parada" : nome}.png`; if ($("rosto").getAttribute("src") !== src) $("rosto").src = src; document.querySelectorAll("#reacoes img").forEach(i => i.classList.toggle("ativo", i.title === nome)); }
 for (const n of ROSTOS) { const i = el("img"); i.src = `rostos/${n}.png`; i.title = n; i.onclick = () => { fixo = Date.now() + 4000; rosto(n); $("legenda").textContent = n; }; $("reacoes").append(i); }
 const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const PEDACOS = /(#.*)|("""[\s\S]*?"""|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")|\b(and|as|assert|async|await|break|class|continue|def|del|elif|else|except|False|finally|for|from|global|if|import|in|is|lambda|None|not|or|pass|raise|return|True|try|while|with|yield|const|let|function)\b|\b(\d+(?:\.\d+)?)\b/g;
@@ -164,6 +181,7 @@ function medidor(nome, valor) {
   d.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 58 12" preserveAspectRatio="none"><polyline points="${h.map((v, i) => `${i * 2},${11 - v / 10}`).join(" ")}"/></svg>`);
   return d;
 }
+animacao();
 function escrever(texto) { const s = $("saida"); s.textContent += texto + "\n"; s.scrollTop = s.scrollHeight; }
 
 function mensagem(e) {
@@ -192,6 +210,7 @@ async function olhar() {
     $("situacao").textContent = d.fase;
     $("voz").textContent = d.voz ? "🔊 voz ligada" : "🔇 voz desligada"; $("voz").dataset.v = d.voz ? 1 : "";
     $("avatar").classList.toggle("falando", d.fase === "falando");
+    document.body.classList.toggle("mexendo", !parada && ["falando", "pensando", "agindo"].includes(d.fase));
     $("pergunta").style.display = d.pergunta ? "block" : "none"; $("ptexto").textContent = d.pergunta || "";
     if (d.fase !== "pronta" || d.eventos.length) ultima = Date.now();
     if (Date.now() > fixo && !gravador) {

@@ -23,6 +23,14 @@ def modo_nuvem_nos_testes_antigos(monkeypatch):
     monkeypatch.setenv("TANYA_NUVEM", "1")
 
 
+@pytest.fixture(autouse=True)
+def voz_dele_fora_dos_testes(monkeypatch, tmp_path):
+    """O botão de voz (arquivo .sem-voz) é uma escolha dele; os testes não leem nem mudam."""
+    import assistente
+
+    monkeypatch.setattr(assistente, "ARQ_SEM_VOZ", tmp_path / ".sem-voz")
+
+
 @pytest.fixture(scope="session")
 def pasta_banco(tmp_path_factory):
     return tmp_path_factory.mktemp("pg")

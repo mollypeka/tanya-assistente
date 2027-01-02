@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tânia</title>
+<style>
+:root{--roxo:#7c22d9;--claro:#f4ecfd;--borda:#d9d3e4;--texto:#231d33;--fraco:#746d85}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font:13px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--texto);background:#f7f5fa;display:flex;flex-direction:column;overflow:hidden}
+.mono,#codigo,#saida,#cmd{font-family:"Cascadia Code",Consolas,monospace}
+header{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#fff;border-bottom:1px solid var(--borda)}
+.marca{font-size:20px;font-weight:700;letter-spacing:1px;margin-right:auto}
+.marca b{color:var(--roxo)}
+.medidor{border:1px solid var(--borda);border-radius:4px;padding:2px 10px;font-size:11px;font-weight:600;min-width:90px}
+nav{display:flex;gap:4px;padding:4px 10px;background:#fff;border-bottom:1px solid var(--borda);align-items:center}
+nav button{border:0;background:none;padding:5px 14px;cursor:pointer;color:var(--texto);border-bottom:2px solid transparent;font:inherit}
+nav button.ativo{color:var(--roxo);border-color:var(--roxo);font-weight:600}
+#situacao{margin-left:auto;color:var(--fraco)}
+#situacao::before{content:"● ";color:#1fa35c}
+main{flex:1;display:grid;grid-template-columns:230px minmax(240px,1fr) minmax(300px,1.5fr);gap:8px;padding:8px;min-height:0}
+section{background:#fff;border:1px solid var(--borda);border-radius:6px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+h2{font-size:12px;padding:6px 10px;border-bottom:1px solid var(--borda);background:#fbfafd;display:flex;gap:8px;align-items:center}
+h2 span{margin-right:auto}
+button.b{border:1px solid var(--borda);background:#fff;border-radius:4px;padding:3px 10px;cursor:pointer;font:inherit}
+button.p{background:var(--roxo);border-color:var(--roxo);color:#fff}
+#avatar{margin:8px;border:2px solid var(--roxo);border-radius:4px;background:#fff;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#avatar img{max-width:100%;max-height:100%;object-fit:contain}
+#avatar.falando img{animation:fala .45s infinite alternate}
+@keyframes fala{to{transform:translateY(-4px)}}
+#legenda{text-align:center;color:var(--roxo);font-size:12px;padding:0 0 6px}
+#reacoes{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding:8px;max-height:150px;overflow:auto;border-top:1px solid var(--borda)}
+#reacoes img{width:100%;border:1px solid var(--borda);border-radius:3px;cursor:pointer}
+#reacoes img.ativo{border:2px solid var(--roxo)}
+#chat{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+.m{border:1px solid var(--borda);border-radius:6px;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.m.voce{background:var(--claro);align-self:flex-end;max-width:90%}
+.m small{display:block;color:var(--fraco);font-weight:600}
+.m.acao{background:#f1fbf5;font-size:12px}
+.m pre{background:#f6f4fa;border-radius:4px;padding:6px;margin:4px 0;overflow:auto;white-space:pre}
+#pergunta{margin:0 10px 6px;border:2px solid var(--roxo);border-radius:6px;padding:8px;display:none}
+form{display:flex;gap:6px;padding:8px;border-top:1px solid var(--borda)}
+textarea,input{font:inherit;border:1px solid var(--borda);border-radius:4px;padding:6px;outline-color:var(--roxo)}
+#fala{flex:1;resize:none;height:52px}
+#direita{display:flex;flex-direction:column;gap:8px;min-height:0}
+#editor{flex:1.6}
+#abas{display:flex;gap:2px;padding:4px 6px 0;overflow:auto;border-bottom:1px solid var(--borda)}
+#abas button{border:1px solid var(--borda);border-bottom:0;background:#fbfafd;padding:3px 10px;cursor:pointer;border-radius:4px 4px 0 0;white-space:nowrap;font:inherit}
+#abas button.ativo{background:#fff;color:var(--roxo);font-weight:600}
+#codigo{flex:1;border:0;resize:none;white-space:pre;tab-size:4;font-size:13px;border-radius:0}
+#terminal{flex:1}
+#saida{flex:1;overflow:auto;padding:8px 10px;white-space:pre-wrap;font-size:12px}
+#cmd{flex:1}
+body.Conversa main{grid-template-columns:260px 1fr}
+body.Conversa #direita{display:none}
+body.Código main{grid-template-columns:230px minmax(240px,1fr) minmax(300px,1.5fr)}
+body.Arquivos main,body.Automações main{grid-template-columns:1fr}
+body.Arquivos main>*,body.Automações main>*{display:none}
+#lista,#autom{display:none;padding:14px}
+body.Arquivos #lista,body.Automações #autom{display:flex!important;flex-direction:column;gap:6px;overflow:auto}
+@media(max-width:900px){main{grid-template-columns:180px 1fr!important}#direita{display:none!important}}
+</style>
+</head>
+<body class="Código">
+<header><div class="marca"><b>✦</b> TÂNIA</div><div id="medidores" style="display:flex;gap:6px"></div></header>
+<nav>
+  <button data-a="Conversa">Conversa</button><button data-a="Código" class="ativo">Código</button>
+  <button data-a="Arquivos">Arquivos</button><button data-a="Automações">Automações</button>
+  <span id="situacao">ligando…</span>
+</nav>
+<main>
+  <section>
+    <h2><span>✦ Tânia.exe</span><button class="b" id="voz">voz</button></h2>
+    <div id="avatar"><img id="rosto" src="rostos/dormindo.png" alt="rosto da Tânia"></div>
+    <div id="legenda"></div>
+    <div id="reacoes"></div>
+  </section>
+  <section>
+    <h2><span>Conversa</span></h2>
+    <div id="chat"></div>
+    <div id="pergunta"><div id="ptexto"></div><button class="b p" id="sim">Sim, pode</button> <button class="b" id="nao">Não</button></div>
+    <form id="envio"><textarea id="fala" placeholder="Peça algo à Tânia…"></textarea><button class="b p">➤</button></form>
+  </section>
+  <div id="direita">
+    <section id="editor">
+      <h2><span>&lt;/&gt; Editor de código</span><button class="b" id="novo">+ novo</button><button class="b" id="salvar">Salvar</button><button class="b p" id="rodar">▶ Executar</button></h2>
+      <div id="abas"></div>
+      <textarea id="codigo" spellcheck="false" placeholder="Crie um arquivo em + novo"></textarea>
+    </section>
+    <section id="terminal">
+      <h2><span>Terminal</span><button class="b" id="limpar">limpar</button></h2>
+      <div id="saida"></div>
+      <form id="tform"><input id="cmd" placeholder="$ comando (roda na pasta Oficina)"></form>
+    </section>
+  </div>
+  <section id="lista"></section>
+  <section id="autom"><b>Automações</b><div>Ainda não montei esta parte. Diga o que você quer que ela faça sozinha.</div></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const token = location.hash.slice(1) || sessionStorage.tanya || "";
+sessionStorage.tanya = token; history.replaceState(null, "", "/");
+const ROSTOS = "neutra feliz rindo piscando encantada orgulhosa esperta curiosa pensando falando surpresa espantada timida seria desconfiada confusa nervosa triste chorando cansada entediada brava emburrada gritando nojo assustada chocada maliciosa bocejando dormindo".split(" ");
+let visto = 0, aberto = null, fixo = 0, ultima = Date.now();
+
+async function api(caminho, corpo = {}) {
+  const r = await fetch("/api/" + caminho, {method: "POST", headers: {"X-Tanya": token}, body: JSON.stringify(corpo)});
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.erro || "recusado (abra de novo pelo atalho)");
+  return d;
+}
+const el = (tag, texto, classe) => { const e = document.createElement(tag); if (texto) e.textContent = texto; if (classe) e.className = classe; return e; };
+function rosto(nome) { $("rosto").src = `rostos/${nome}.png`; document.querySelectorAll("#reacoes img").forEach(i => i.classList.toggle("ativo", i.title === nome)); }
+for (const n of ROSTOS) { const i = el("img"); i.src = `rostos/${n}.png`; i.title = n; i.onclick = () => { fixo = Date.now() + 4000; rosto(n); $("legenda").textContent = n; }; $("reacoes").append(i); }
+function escrever(texto) { const s = $("saida"); s.textContent += texto + "\n"; s.scrollTop = s.scrollHeight; }
+
+function mensagem(e) {
+  if (e.tipo === "saida") return escrever(e.texto);
+  const d = el("div", "", "m " + e.tipo);
+  if (e.tipo === "acao") d.textContent = "✅ " + e.texto;
+  else {
+    d.append(el("small", (e.tipo === "voce" ? "Você " : "✦ Tânia ") + e.hora));
+    e.texto.split(/```/).forEach((parte, i) => {
+      if (i % 2 === 0) return d.append(parte.trim());
+      const codigo = parte.replace(/^[\w+-]*\n/, "");
+      const b = el("button", "abrir no editor", "b");
+      b.onclick = () => { if (!aberto) aberto = "da_tania.py"; $("codigo").value = codigo; salvar(); };
+      d.append(el("pre", codigo), b);
+    });
+  }
+  $("chat").append(d); $("chat").scrollTop = $("chat").scrollHeight;
+}
+
+async function olhar() {
+  try {
+    const d = await api("estado", {desde: visto});
+    d.eventos.forEach(mensagem); visto += d.eventos.length;
+    $("medidores").replaceChildren(...Object.entries(d.medidores).map(([k, v]) => el("div", `${k} ${v}`, "medidor")));
+    $("situacao").textContent = d.fase;
+    $("voz").textContent = d.voz ? "🔊 voz ligada" : "🔇 voz desligada"; $("voz").dataset.v = d.voz ? 1 : "";
+    $("avatar").classList.toggle("falando", d.fase === "falando");
+    $("pergunta").style.display = d.pergunta ? "block" : "none"; $("ptexto").textContent = d.pergunta || "";
+    if (d.fase !== "pronta" || d.eventos.length) ultima = Date.now();
+    if (Date.now() > fixo) {
+      const parada = Date.now() - ultima;
+      const nome = d.fase !== "pronta" ? d.rosto : parada > 600000 ? "dormindo" : parada > 180000 ? "entediada" : d.rosto;
+      rosto(nome); $("legenda").textContent = d.fase === "pronta" ? nome : d.fase + "…";
+    }
+  } catch (e) { $("situacao").textContent = "sem ligação: " + e.message; }
+  setTimeout(olhar, 900);
+}
+
+async function listar() {
+  const {arquivos} = await api("arquivos");
+  $("abas").replaceChildren(...arquivos.map(n => { const b = el("button", n, n === aberto ? "ativo" : ""); b.onclick = () => abrir(n); return b; }));
+  $("lista").replaceChildren(el("b", "Arquivos da Oficina"), ...arquivos.map(n => { const b = el("button", n, "b"); b.onclick = () => { aba("Código"); abrir(n); }; return b; }));
+}
+async function abrir(nome) { $("codigo").value = (await api("ler", {nome})).texto; aberto = nome; listar(); }
+async function salvar() {
+  if (!aberto) return false;
+  try { await api("salvar", {nome: aberto, texto: $("codigo").value}); await listar(); return true; }
+  catch (e) { escrever(e.message); return false; }
+}
+function aba(a) { document.body.className = a; document.querySelectorAll("nav button").forEach(b => b.classList.toggle("ativo", b.dataset.a === a)); if (a === "Arquivos") listar(); }
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => aba(b.dataset.a));
+
+$("envio").onsubmit = e => { e.preventDefault(); const texto = $("fala").value.trim(); if (texto) { api("falar", {texto}); $("fala").value = ""; } };
+$("fala").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("envio").requestSubmit(); } };
+$("sim").onclick = () => api("responder", {sim: true});
+$("nao").onclick = () => api("responder", {sim: false});
+$("voz").onclick = () => api("voz", {ligada: !$("voz").dataset.v});
+$("novo").onclick = () => { const n = prompt("Nome do arquivo:", "main.py"); if (n) { aberto = n; $("codigo").value = ""; salvar(); } };
+$("salvar").onclick = salvar;
+$("rodar").onclick = async () => { if (!await salvar()) return; escrever(`$ python ${aberto}`); escrever((await api("rodar", {nome: aberto})).saida); };
+$("limpar").onclick = () => $("saida").textContent = "";
+$("tform").onsubmit = async e => { e.preventDefault(); const comando = $("cmd").value.trim(); if (!comando) return; $("cmd").value = ""; escrever("$ " + comando); escrever((await api("terminal", {comando})).saida); listar(); };
+listar().catch(() => {}); olhar();
+</script>
+</body>
+</html>

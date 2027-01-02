@@ -52,6 +52,8 @@ Variáveis:
 | Voz reserva rápida | se a Fish demorar mais de 10 s (`FISH_ESPERA`), a reserva (Dora) fala e ela tenta a voz principal de novo depois de 3 minutos | `voz.py` |
 | Ligar e desligar a voz | diga ou digite `desliga a voz` / `liga a voz` | `assistente.py` |
 | Cérebro Kimi (opcional) | `Tanya-com-Kimi.cmd`: responde com o Kimi K3.1 Pro no servidor de testes da NVIDIA (chave `NVIDIA_API_KEY`). O que você escreve sai do PC; as notas pessoais não vão. Sem resposta, usa o cérebro local | `assistente.py` |
+| Janela da Tânia | `Abrir-Tanya.cmd`: conversa, 30 rostos, editor, terminal e medidores | `interface/` |
+| Motor próprio | o cérebro dela roda direto no llama.cpp (MIT), sem o Ollama: `python motor.py --instalar` | `motor.py` |
 | Servidor próprio da Tanya Pro | com `TANYA_PRO_URL`, ela pensa num servidor seu, com a memória inteira; `cerebro_pro.py` leva memória e aulas para o Drive no backup | `assistente.py`, `cerebro_pro.py` |
 | Aprender com você | "lembra que ..." guarda um fato; "o certo é ..." corrige a última resposta (vale mais no treino). Para digitar: `Escrever-para-a-Tanya.cmd`. A janela do app do Ollama NÃO tem as memórias dela | `assistente.py` |
 | Prova (medir se melhorou) | `python prova.py tanya:4b tanya:4b-v2`: 18 perguntas que se conferem sozinhas (raciocínio, programação com código executado, segurança, agente, conversa). Notas em `Treino/provas/` | `prova.py` |

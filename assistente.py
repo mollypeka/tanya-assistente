@@ -796,7 +796,8 @@ def sem_memoria_pessoal(mensagens: list) -> list:
     return saida
 
 
-def pedir_servidor(url: str, modelo: str, chave: str, mensagens: list, enviar=None) -> str:
+def pedir_servidor(url: str, modelo: str, chave: str, mensagens: list, enviar=None,
+                   extra: dict | None = None) -> str:
     """Cérebro num servidor com API no formato OpenAI (vLLM, NVIDIA...). Só https ou este aparelho."""
     import urllib.parse
 
@@ -809,7 +810,8 @@ def pedir_servidor(url: str, modelo: str, chave: str, mensagens: list, enviar=No
         r = (enviar or httpx.post)(
             f"{url}/chat/completions", timeout=180,
             headers={"Authorization": f"Bearer {chave}"} if chave else {},
-            json={"model": modelo, "messages": mensagens, "temperature": TEMPERATURA, "max_tokens": 4096})
+            json={"model": modelo, "messages": mensagens, "temperature": TEMPERATURA, "max_tokens": 4096,
+                  **(extra or {})})
     except httpx.HTTPError as e:
         raise FalhaCerebro(f"o servidor não respondeu ({type(e).__name__})")
     if r.status_code != 200:
@@ -828,6 +830,32 @@ def pro_url() -> str:
     return os.getenv("TANYA_PRO_URL", "").strip().rstrip("/")
 
 
+def motor_proprio() -> bool:
+    """TANYA_MOTOR=proprio: o cérebro roda no motor dela (motor.py), sem o Ollama."""
+    return os.getenv("TANYA_MOTOR", "").strip().lower() == "proprio"
+
+
+def pedir_motor(mensagens: list, enviar=None) -> str:
+    import motor
+
+    try:
+        url = motor.URL if enviar else motor.ligar()
+    except (RuntimeError, OSError) as e:
+        print(f"  [motor] {e}")
+        raise FalhaCerebro("Meu motor não ligou. Veja o motor.log.")
+    fundo, limite_resp = _modo_resposta(mensagens)
+    mensagens = com_lembrete(caber_no_contexto(mensagens, motor.CONTEXTO))
+    formato = []
+    for m in mensagens:  # imagens no formato do motor
+        if m.get("images"):
+            m = {"role": m["role"], "content": [{"type": "text", "text": m["content"]}] + [
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{i}"}} for i in m["images"]]}
+        formato.append(m)
+    return pedir_servidor(url, "tanya", motor.chave(), formato, enviar, {
+        "max_tokens": limite_resp if limite_resp > 0 else 4096, "presence_penalty": 0.3,
+        "chat_template_kwargs": {"enable_thinking": bool(fundo)}})
+
+
 def pedir_local(mensagens: list, enviar=None) -> str:
     """Pergunta ao cérebro próprio (Ollama). Só aceita endereço deste aparelho ou https."""
     if pro_url():  # servidor dele: vai com a memória inteira, é o cérebro dela
@@ -842,6 +870,8 @@ def pedir_local(mensagens: list, enviar=None) -> str:
                                   sem_memoria_pessoal(com_lembrete(mensagens)), enviar)
         except FalhaCerebro as e:
             print(f"  [Kimi] {e}; respondo com o cérebro deste PC.")
+    if motor_proprio():
+        return pedir_motor(mensagens, enviar)
     import urllib.parse
 
     import httpx
